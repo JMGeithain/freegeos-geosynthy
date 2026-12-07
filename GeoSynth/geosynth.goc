@@ -294,7 +294,7 @@
 }
 
 @object GenInteractionClass SSaveMenu = {
-    GI_visMoniker = 'S', "Klang speichern";
+    GI_visMoniker = 's', "Klang speichern";
     GI_comp = @SSave1, @SSave2, @SSave3, @SSave4;
     GII_visibility = GIV_POPUP;
 }
@@ -454,7 +454,7 @@
     GBGI_applyMsg = MSG_SYN_SET_HOLD;
 }
 @object GenBooleanClass SHoldBool = {
-    GI_visMoniker = 'H', "Ton halten";
+    GI_visMoniker = 'h', "Ton halten";
     GBI_identifier = 1;
 }
 
