@@ -1,0 +1,102 @@
+Vorschlag für die Hilfedatei „GeoSynthy Hilfe“ (USERDATA\HELP)
+==============================================================
+
+Die Hilfe wird in GeoWrite geschrieben und mit dem Hilfe-Editor zur echten
+FreeGEOS-Hilfe umgewandelt. GeoSynthy ruft den Kontext TOC auf („?“ in der
+Titelleiste und F1).
+
+
+--- Kontext: TOC ----------------------------------------------------------
+
+GEOSYNTHY
+
+GeoSynthy ist ein analoger Synthesizer: drei Oszillatoren und ein
+Rauschgenerator werden gemischt, durch ein Tiefpassfilter geschickt und mit
+einer Lautstärkekurve geformt. Gespielt wird auf der Tastatur unten – mit
+der Maus oder der Computertastatur.
+
+Spielen
+  Maus            Taste anklicken; mit gedrückter Maustaste über die Tasten
+                  gleiten
+  untere Reihe    Y S X D C V G B H N J M , L . Ö -   (c bis e′)
+  obere Reihe     Q 2 W 3 E R 5 T 6 Z 7 U I 9 O 0 P Ü (c′ bis f″)
+  Pfeil ← →       Oktave tiefer/höher (auch in der Bedienleiste)
+  Esc             alle Töne aus
+
+Wie beim Original klingt immer nur ein Ton (die zuletzt gedrückte Taste).
+Solange eine Taste gehalten wird, setzt ein neuer Ton die Kurven nicht neu
+an – so spielt man gebunden, mit „Gleiten“ rutscht der Ton hinüber.
+
+Regler bedienen
+  Drehregler mit gedrückter Maustaste nach oben (mehr) oder unten (weniger)
+  ziehen. Lage und Wellenform rasten ein; ein einfacher Klick schaltet eine
+  Stufe weiter. Schalter einfach anklicken (hell = an).
+
+STEUERUNG
+  Stimmung        ganzes Instrument ±2 Halbtöne
+  Lautst.         Gesamtlautstärke
+  Gleiten         wie schnell der Ton zur neuen Note gleitet (Schalter
+                  „Gleiten“ links neben der Tastatur muss an sein)
+  Mod.-Mix        Quelle der Modulation: links Oszillator 3, rechts
+                  Rauschen
+  Osz.-Mod.       Modulation verändert die Tonhöhe von Osz. 1 und 2
+                  (Vibrato, Triller, Sirene)
+  Osz.3 Tast.     aus: Oszillator 3 folgt nicht der Tastatur – in der Lage
+                  LO ist er dann ein langsamer Modulator (LFO)
+
+OSZILLATOREN
+  Lage            LO, 32′, 16′, 8′, 4′, 2′ (8′ = normale Tonhöhe)
+  Frequenz        Oszillator 2 und 3 gegen Oszillator 1 verstimmen,
+                  ±7 Halbtöne – leicht verstimmt klingt es breiter
+  Wellenform      Dreieck (weich), Haifisch, Sägezahn (hell), Rechteck
+                  (hohl), breiter und schmaler Puls (näselnd)
+
+MISCHER
+  Pegel und Schalter „AN“ für jeden Oszillator und das Rauschen.
+  Weiß/Rosa: aus = weißes, an = rosa (dumpferes) Rauschen.
+  Hohe Pegel aller Quellen zusammen übersteuern das Filter leicht – das
+  ist gewollt und klingt „fett“.
+
+KLANGFORMUNG
+  Frequenz        Grenzfrequenz des Filters – darüber wird es dunkel
+  Resonanz        betont die Grenzfrequenz; ganz aufgedreht pfeift das
+                  Filter selbst
+  Kontur          wie stark die Filterkurve die Grenzfrequenz öffnet
+  Filterkurve     Anstieg, Abfall, Halten (Haltepegel, solange die Taste
+                  gedrückt ist)
+  Lautstärkekurve Anstieg, Abfall, Halten für die Lautstärke
+  Filter-Mod.     Modulation (Mod.-Mix, Modulationsrad) auf das Filter
+  Tast. 1, 2      Filter folgt der Tastatur: 1 = ⅓, 2 = ⅔, beide = ganz
+
+LINKS NEBEN DER TASTATUR
+  Gleiten         Gleiten ein/aus
+  Ausklang        an: nach dem Loslassen klingt der Ton mit der Abfall-
+                  Zeit aus; aus: der Ton endet sofort
+  Tonhöhe         Rad ziehen = Ton biegen (±2 Halbtöne), federt zurück
+  Mod.            Modulationsrad: wie stark moduliert wird
+
+BEDIENLEISTE
+  Klang           13 fertige Klänge und Speicher 1 bis 4
+  Oktave          1 bis 5 (Tastatur unten beginnt bei C1 … C5)
+  Echo            aus, kurz (0,16 s), lang (0,33 s)
+  Ton halten      der letzte Ton klingt weiter, bis eine andere Taste
+                  gedrückt, „Ton halten“ ausgeschaltet oder Esc gedrückt
+                  wird
+
+MENÜS
+  Klang → Klang speichern → in Speicher 1 … 4
+  Klang → Soundkarte (echter Synthesizer) oder FM-Synthesizer /
+          PC-Lautsprecher (ohne Soundkarte: einfacher Ton, ohne Filter
+          und Kurven)
+  Ansicht → 16 Farben / Echtfarben
+
+TIPPS
+  • Vibrato: Osz.3 Tast. aus, Oszillator 3 Lage LO, Dreieck, im Mischer
+    Osz. 3 aus, Osz.-Mod. an, Modulationsrad leicht hoch.
+  • Wah-Wah: wie Vibrato, aber Filter-Mod. statt Osz.-Mod.
+  • Bass: Lage 16′ oder 32′, Frequenz niedrig, Kontur hoch, kurzer Abfall,
+    Tast. 1 an.
+  • Wenn es knackst oder stottert: in DOSBox mehr Rechenzeit (cycles)
+    geben.
+
+Alle Einstellungen bleiben beim Beenden erhalten.

@@ -1,0 +1,49 @@
+GEOSYNTHY 1.0 FöR FREEGEOS
+==========================
+
+Analoger Synthesizer im Stil der Kompakt-Synthesizer der Siebziger:
+drei Oszillatoren, Rauschen, Mischer, Tiefpassfilter mit Resonanz,
+Filter- und LautstÑrkekurve, Gleiten, Tonhîhen- und Modulationsrad,
+Echo. Tastatur mit drei Oktaven, spielbar mit Maus und Computertastatur.
+
+INSTALLATION
+  geosynth.geo (oder geosynthec.geo, die FehlerprÅf-Version) in den
+  Ordner WORLD der FreeGEOS-Installation kopieren, FreeGEOS starten und
+  im GeoManager "GeoSynthy" îffnen.
+  FÅr den echten Klang: Soundkarte mit Sample-Wiedergabe (DOSBox: Sound
+  Blaster 16) und genug Rechenzeit (DOSBox cycles=max).
+
+BEDIENUNG
+  Drehregler     mit gedrÅckter Maustaste nach oben/unten ziehen
+  Lage/Welle     rasten ein; Klick ohne Ziehen = nÑchste Stufe
+  Schalter       anklicken (hell = an)
+  Tastatur       anklicken, mit gedrÅckter Maustaste gleiten
+  RÑder          Tonhîhe (federt zurÅck), Modulation
+
+COMPUTERTASTATUR
+  untere Reihe   Y S X D C V G B H N J M , L . ô -    c bis e'
+  obere Reihe    Q 2 W 3 E R 5 T 6 Z 7 U I 9 O 0 P ö  c' bis f''
+  Pfeil links/rechts  Oktave
+  Esc            alle Tîne aus
+  F1             Hilfe
+
+BEDIENLEISTE
+  Klang          13 KlÑnge, Speicher 1 bis 4
+  Oktave         1 bis 5
+  Echo           aus, kurz, lang
+  Ton halten
+
+MENöS
+  Klang     Klang speichern in Speicher 1 bis 4; Soundkarte oder
+            FM-Synthesizer / PC-Lautsprecher
+  Ansicht   16 Farben / Echtfarben
+
+HILFE
+  Die Hilfedatei hei·t "GeoSynthy Hilfe" (USERDATA\HELP), Kontext TOC.
+  Vorschlag: HILFE\HILFE-VORSCHLAG.TXT
+
+KENNUNG
+  Token SYNT, Hersteller-ID 16506
+  Einstellungen in GEOS.INI, Abschnitt [GeoSynthy]
+
+2026 (c) Johannes Mîller, Syhra - Apache-Lizenz 2.0

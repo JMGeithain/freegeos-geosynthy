@@ -1,0 +1,2032 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoSynthy 1.0 fuer FreeGEOS
+ *  DATEI:     geosynth.goc
+ *
+ *  Analoger Synthesizer im Stil der klassischen Kompakt-Synthesizer
+ *  der Siebziger: drei Oszillatoren, Rauschen, Mischer, 24-dB-
+ *  Tiefpassfilter mit Resonanz, je eine Huellkurve fuer Filter und
+ *  Lautstaerke, Gleiten, Tonhoehen- und Modulationsrad, Echo.
+ *
+ *  Bedienfeld: schwarze Frontplatte mit Holzwangen, Drehregler werden
+ *  mit der Maus nach oben/unten gezogen, Schalter angeklickt. Darunter
+ *  eine Tastatur mit drei Oktaven - spielbar mit der Maus oder der
+ *  Computertastatur (untere Reihe Y S X D C ..., obere Q 2 W 3 E ...).
+ *
+ *  Klang: der Prozess-Thread rechnet die Abtastwerte (8 Bit, 11025 Hz)
+ *  blockweise und schiebt sie ueber den Sample-Stream an die Soundkarte.
+ *  Ohne Soundkarte spielt der Synthesizer bzw. PC-Lautsprecher den Ton.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+@include <stdapp.goh>
+@include <Objects/helpCC.goh>
+#include <timer.h>
+#include <string.h>
+#include <input.h>
+#include <initfile.h>
+#include <sound.h>
+#include <geode.h>
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+#define CANVAS_W    616
+#define CANVAS_H    352
+#define HELP_FILE   "GeoSynthy Hilfe"
+#define INI_CAT     "GeoSynthy"
+
+#define COL_16      0
+#define COL_RGB     1
+#define OUT_DIGITAL 0
+#define OUT_SYNTH   1
+
+#define SAMPLE_RATE 11025
+#define SYN_BLOCK       32          /* Abtastwerte je Steuerschritt */
+#define SYN_CHUNK       256         /* Abtastwerte je Uebergabe an den Stream */
+#define LOOKAHEAD   768         /* so weit rechnen wir der Zeit voraus */
+#define ECHO_LEN    3600
+#define REL_FAST    21000       /* Ausklang ohne Ausklang-Schalter (~8 ms) */
+#define ENV_MAX     (32767L << 16)
+#define NO_NOTE     0xff
+
+/* Regler - Reihenfolge wie presetTab in sdata.goh */
+#define P_TUNE      0
+#define P_VOL       1
+#define P_GLIDE     2
+#define P_MODMIX    3
+#define P_OSCMOD    4
+#define P_OSC3KB    5
+#define P_R1        6
+#define P_W1        7
+#define P_R2        8
+#define P_F2        9
+#define P_W2        10
+#define P_R3        11
+#define P_F3        12
+#define P_W3        13
+#define P_V1        14
+#define P_S1        15
+#define P_V2        16
+#define P_S2        17
+#define P_V3        18
+#define P_S3        19
+#define P_NOISE     20
+#define P_SN        21
+#define P_PINK      22
+#define P_CUT       23
+#define P_EMPH      24
+#define P_AMT       25
+#define P_FA        26
+#define P_FD        27
+#define P_FS        28
+#define P_LA        29
+#define P_LD        30
+#define P_LS        31
+#define P_FMOD      32
+#define P_KB1       33
+#define P_KB2       34
+#define P_GLIDEON   35
+#define P_DECAYON   36
+#define P_MODW      37
+#define NPAR        38
+
+#define SLOT_ID     20          /* Kennung der Speicher in der Klangliste */
+#define NSLOT       4
+
+/* Bedienfeld */
+#define PANEL_X0    6
+#define PANEL_X1    610
+#define PANEL_H     208
+#define RAIL_H      14
+#define KTOP        222
+#define KX          126
+#define KW          22
+#define NWHITE      22
+#define KH          128
+#define KBH         80
+#define ROW1          44
+#define ROW2          102
+#define ROW3          162
+#define SW_Y        240
+#define WHEEL_Y     264
+#define WHEEL_H     80
+#define WHEEL_PX    40
+#define WHEEL_MX    92
+
+/* Arten von Bedienelementen */
+#define K_KNOB      0           /* Drehregler 0..max */
+#define K_KNOBC     1           /* Drehregler mit Mittelstellung */
+#define K_RANGE     2           /* Fusslage LO, 32' ... 2' */
+#define K_WAVE12    3           /* Wellenform Oszillator 1/2 */
+#define K_WAVE3     4           /* Wellenform Oszillator 3 */
+#define K_SWO       5           /* Schalter orange */
+#define K_SWB       6           /* Schalter blau */
+#define NOLAB       0xff
+
+/* logische Farben: Index fuer 16 Farben, dazu RGB */
+#define CL_WOOD     0
+#define CL_WOODE    1
+#define CL_PANEL    2
+#define CL_TEXT     3
+#define CL_TITLE    4
+#define CL_LINE     5
+#define CL_SKIRT    6
+#define CL_RING     7
+#define CL_CAP      8
+#define CL_CAPHI    9
+#define CL_PTRD     10
+#define CL_PTRW     11
+#define CL_ORANGE   12
+#define CL_ORANGED  13
+#define CL_BLUE     14
+#define CL_BLUED    15
+#define CL_WHITEK   16
+#define CL_WHITEP   17
+#define CL_BLACKK   18
+#define CL_BLACKP   19
+#define CL_KBLOCK   20
+#define CL_WHEEL    21
+#define CL_RIDGE    22
+#define CL_MARK     23
+#define CL_BRAND    24
+#define CL_SLOT     25
+#define CL_KEYLINE  26
+
+@include "sdata.goh"
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+@class SProcessClass, GenProcessClass;
+    @message void MSG_SP_NOTE(word note, word gate);
+    @message void MSG_SP_PUMP();
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SET_OUTPUT;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SET_ECHO;
+@endc;
+
+@class SContentClass, VisContentClass;
+@endc;
+
+@class SSynthClass, VisClass;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_PRESET;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_COLORS;
+    @message (GEN_VALUE_APPLY_MSG) MSG_SYN_SET_OCTAVE;
+    @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_SYN_SET_HOLD;
+    @message void MSG_SYN_SAVE1();
+    @message void MSG_SYN_SAVE2();
+    @message void MSG_SYN_SAVE3();
+    @message void MSG_SYN_SAVE4();
+    @message void MSG_SYN_PANIC();
+    @message void MSG_SYN_KEY(word character, word flags, word state);
+@endc;
+
+@classdecl SProcessClass, neverSaved;
+@classdecl SContentClass;
+@classdecl SSynthClass;
+
+/***********************************************************************
+ *              Programmsymbol, Texte
+ ***********************************************************************/
+
+@start AppResource;
+
+@object GenApplicationClass SApp = {
+    GI_visMoniker = list { @STextMoniker, @SLargeIconMoniker,
+                           @SSmallIconMoniker, @STinyIconMoniker,
+                           @SMiniIconMoniker };
+    GI_comp = @SPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @SPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker STextMoniker = "GeoSynthy";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+@include "sicon.goh"
+@include "slogo.goh"
+@end ICONRESOURCE;
+
+@start StringsUI, data;
+
+/* Alle sichtbaren Texte des Bedienfelds - im ResEdit uebersetzbar.
+ * Felder durch | getrennt; \x80 = Ae, \x9a = oe. */
+@chunk char StrLabels[]   = "STIMMUNG|LAUTST.|GLEITEN|MOD.-MIX|OSZ.-MOD.|"
+                            "OSZ.3 TAST.|LAGE|WELLENFORM|OSZ. 2|OSZ. 3|"
+                            "OSZ. 1|AN|RAUSCHEN|WEISS/ROSA|FREQUENZ|"
+                            "RESONANZ|KONTUR|ANSTIEG|ABFALL|HALTEN|"
+                            "FILTERMOD.|TAST. 1|TAST. 2|AUSKLANG|"
+                            "TONH\x9aHE|MOD.";
+@chunk char StrSections[] = "STEUERUNG|OSZILLATOREN|MISCHER|KLANGFORMUNG";
+@chunk char StrDividers[] = "FILTERKURVE|LAUTST\x80RKEKURVE";
+@chunk char StrRange[]    = "LO|32|16|8|4|2";
+@chunk char StrBrand[]    = "GeoSynthy";
+
+@end StringsUI;
+
+/***********************************************************************
+ *              Oberflaeche
+ ***********************************************************************/
+
+@start Interface;
+
+@object GenPrimaryClass SPrimary = {
+    GI_comp = @SFileMenu, @SSoundMenu, @SViewMenu, @SView, @SToolbar,
+              @SAboutDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_DISPLAY_NOT_RESIZABLE;
+    ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
+    HINT_CENTER_WINDOW;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
+
+@object GenInteractionClass SFileMenu = {
+    GI_comp = @SInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+
+@object GenTriggerClass SInfoTrigger = {
+    /* \237 = ue; oktal, weil goc nach \x9f auch das b als Hex-Ziffer liest */
+    GI_visMoniker = 'I', "Info \237ber GeoSynthy";
+    GTI_destination = @SAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Info-Fenster wie bei GeoMoorhuhn lite, Rechner und Metronom */
+@object GenInteractionClass SAboutDialog = {
+    GI_visMoniker = "Info \237ber GeoSynthy";
+    GI_comp = @SAboutLine1, @SAboutLine2, @SAboutLogoGlyph,
+              @SAboutLine4, @SAboutLine5, @SAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenGlyphClass SAboutLine1 = { GI_visMoniker = "GeoSynthy"; }
+@object GenGlyphClass SAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass SAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
+@object GenGlyphClass SAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
+@object GenGlyphClass SAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+@object GenTriggerClass SAboutOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Klang ---------- */
+
+@object GenInteractionClass SSoundMenu = {
+    GI_visMoniker = 'K', "Klang";
+    GI_comp = @SSaveMenu, @SOutGroup;
+    GII_visibility = GIV_POPUP;
+}
+
+@object GenInteractionClass SSaveMenu = {
+    GI_visMoniker = 'S', "Klang speichern";
+    GI_comp = @SSave1, @SSave2, @SSave3, @SSave4;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass SSave1 = {
+    GI_visMoniker = '1', "in Speicher 1";
+    GTI_destination = @SSynth;
+    GTI_actionMsg = MSG_SYN_SAVE1;
+}
+@object GenTriggerClass SSave2 = {
+    GI_visMoniker = '2', "in Speicher 2";
+    GTI_destination = @SSynth;
+    GTI_actionMsg = MSG_SYN_SAVE2;
+}
+@object GenTriggerClass SSave3 = {
+    GI_visMoniker = '3', "in Speicher 3";
+    GTI_destination = @SSynth;
+    GTI_actionMsg = MSG_SYN_SAVE3;
+}
+@object GenTriggerClass SSave4 = {
+    GI_visMoniker = '4', "in Speicher 4";
+    GTI_destination = @SSynth;
+    GTI_actionMsg = MSG_SYN_SAVE4;
+}
+
+@object GenInteractionClass SOutGroup = {
+    GI_comp = @SOutList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass SOutList = {
+    GI_comp = @SOutDigital, @SOutSynth;
+    GIGI_selection = OUT_DIGITAL;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_SET_OUTPUT;
+}
+@object GenItemClass SOutDigital = {
+    GI_visMoniker = 'o', "Soundkarte (echter Synthesizer)";
+    GII_identifier = OUT_DIGITAL;
+}
+@object GenItemClass SOutSynth = {
+    GI_visMoniker = 'P', "FM-Synthesizer / PC-Lautsprecher";
+    GII_identifier = OUT_SYNTH;
+}
+
+/* ---------- Ansicht ---------- */
+
+@object GenInteractionClass SViewMenu = {
+    GI_visMoniker = 'A', "Ansicht";
+    GI_comp = @SColorList;
+    GII_visibility = GIV_POPUP;
+}
+@object GenItemGroupClass SColorList = {
+    GI_comp = @SCol16, @SColRGB;
+    GIGI_selection = COL_RGB;
+    GIGI_destination = @SSynth;
+    GIGI_applyMsg = MSG_SYN_SET_COLORS;
+}
+@object GenItemClass SCol16 = {
+    GI_visMoniker = 'F', "16 Farben";
+    GII_identifier = COL_16;
+}
+@object GenItemClass SColRGB = {
+    GI_visMoniker = 'E', "Echtfarben (RGB)";
+    GII_identifier = COL_RGB;
+}
+
+/* ---------- Bedienfeld: feste Groesse 616 x 352 ---------- */
+
+@object GenViewClass SView = {
+    GVI_content = @SContent;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
+    GVI_horizAttrs = @default | GVDA_NO_LARGER_THAN_CONTENT
+                              | GVDA_NO_SMALLER_THAN_CONTENT;
+    GVI_vertAttrs  = @default | GVDA_NO_LARGER_THAN_CONTENT
+                              | GVDA_NO_SMALLER_THAN_CONTENT;
+    GVI_color = { C_BLACK, 0, 0, 0 };
+    HINT_FIXED_SIZE = { SST_PIXELS | CANVAS_W, SST_PIXELS | CANVAS_H, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+/* ---------- Bedienleiste ---------- */
+
+@object GenInteractionClass SToolbar = {
+    GI_comp = @SPresetBox, @SOctValue, @SEchoBox, @SHoldGroup;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_CENTER_CHILDREN_VERTICALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
+}
+
+/* Aufklapplisten zeigen ihren eigenen Namen nicht: Rahmen mit Namen */
+@object GenInteractionClass SPresetBox = {
+    GI_visMoniker = 'l', "Klang:";
+    GI_comp = @SPresetList;
+    HINT_PLACE_MONIKER_TO_LEFT;
+    HINT_CENTER_CHILDREN_VERTICALLY;
+}
+@object GenItemGroupClass SPresetList = {
+    GI_comp = @SPr0, @SPr1, @SPr2, @SPr3, @SPr4, @SPr5, @SPr6, @SPr7,
+              @SPr8, @SPr9, @SPr10, @SPr11, @SPr12,
+              @SSl1, @SSl2, @SSl3, @SSl4;
+    GIGI_selection = 0;
+    GIGI_destination = @SSynth;
+    GIGI_applyMsg = MSG_SYN_SET_PRESET;
+    HINT_ITEM_GROUP_MINIMIZE_SIZE;
+    HINT_ITEM_GROUP_DISPLAY_CURRENT_SELECTION;
+}
+@object GenItemClass SPr0  = { GI_visMoniker = "Grundklang";     GII_identifier = 0; }
+@object GenItemClass SPr1  = { GI_visMoniker = "Fetter Bass";    GII_identifier = 1; }
+@object GenItemClass SPr2  = { GI_visMoniker = "Funk-Bass";      GII_identifier = 2; }
+@object GenItemClass SPr3  = { GI_visMoniker = "Solo";           GII_identifier = 3; }
+@object GenItemClass SPr4  = { GI_visMoniker = "Vibrato-Solo";   GII_identifier = 4; }
+@object GenItemClass SPr5  = { GI_visMoniker = "Bl\x8aser";      GII_identifier = 5; }
+@object GenItemClass SPr6  = { GI_visMoniker = "Fl\x9ate";       GII_identifier = 6; }
+@object GenItemClass SPr7  = { GI_visMoniker = "Glocke";         GII_identifier = 7; }
+@object GenItemClass SPr8  = { GI_visMoniker = "Wind";           GII_identifier = 8; }
+@object GenItemClass SPr9  = { GI_visMoniker = "Sirene";         GII_identifier = 9; }
+@object GenItemClass SPr10 = { GI_visMoniker = "Raumschiff";     GII_identifier = 10; }
+@object GenItemClass SPr11 = { GI_visMoniker = "Fl\212che";      GII_identifier = 11; }
+@object GenItemClass SPr12 = { GI_visMoniker = "Zwitscher-Bass"; GII_identifier = 12; }
+@object GenItemClass SSl1  = { GI_visMoniker = "Speicher 1";     GII_identifier = SLOT_ID; }
+@object GenItemClass SSl2  = { GI_visMoniker = "Speicher 2";     GII_identifier = SLOT_ID + 1; }
+@object GenItemClass SSl3  = { GI_visMoniker = "Speicher 3";     GII_identifier = SLOT_ID + 2; }
+@object GenItemClass SSl4  = { GI_visMoniker = "Speicher 4";     GII_identifier = SLOT_ID + 3; }
+
+@object GenValueClass SOctValue = {
+    GI_visMoniker = 'O', "Oktave:";
+    GVLI_value = MakeWWFixed(2);
+    GVLI_minimum = MakeWWFixed(1);
+    GVLI_maximum = MakeWWFixed(5);
+    GVLI_increment = MakeWWFixed(1);
+    GVLI_destination = @SSynth;
+    GVLI_applyMsg = MSG_SYN_SET_OCTAVE;
+}
+
+@object GenInteractionClass SEchoBox = {
+    GI_visMoniker = 'E', "Echo:";
+    GI_comp = @SEchoList;
+    HINT_PLACE_MONIKER_TO_LEFT;
+    HINT_CENTER_CHILDREN_VERTICALLY;
+}
+@object GenItemGroupClass SEchoList = {
+    GI_comp = @SEcho0, @SEcho1, @SEcho2;
+    GIGI_selection = 0;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_SET_ECHO;
+    HINT_ITEM_GROUP_MINIMIZE_SIZE;
+    HINT_ITEM_GROUP_DISPLAY_CURRENT_SELECTION;
+}
+@object GenItemClass SEcho0 = { GI_visMoniker = "Aus";  GII_identifier = 0; }
+@object GenItemClass SEcho1 = { GI_visMoniker = "Kurz"; GII_identifier = 1; }
+@object GenItemClass SEcho2 = { GI_visMoniker = "Lang"; GII_identifier = 2; }
+
+@object GenBooleanGroupClass SHoldGroup = {
+    GI_comp = @SHoldBool;
+    GBGI_destination = @SSynth;
+    GBGI_applyMsg = MSG_SYN_SET_HOLD;
+}
+@object GenBooleanClass SHoldBool = {
+    GI_visMoniker = 'H', "Ton halten";
+    GBI_identifier = 1;
+}
+
+@end Interface;
+
+@start Content;
+
+@object SContentClass SContent = {
+    VCI_comp = @SSynth;
+}
+
+@object SSynthClass SSynth = {
+}
+
+@end Content;
+
+/***********************************************************************
+ *              Gemeinsamer Zustand (beide Threads lesen)
+ ***********************************************************************/
+
+static byte    par[NPAR];           /* Reglerstellungen */
+static byte    slot[NSLOT][NPAR];   /* Klangspeicher 1..4 */
+static sword   sBend;               /* Tonhoehenrad -100..100 */
+static byte    sRgb = 1;
+static byte    sOut = OUT_DIGITAL;
+static byte    sEcho;
+static word    sPreset;
+static byte    sOctave = 2;
+
+#define STR(o)  ((char *) LMemDeref(o))
+
+/***********************************************************************
+ *              Klangerzeugung (Prozess-Thread)
+ ***********************************************************************/
+
+#pragma code_seg("SynthCode")
+
+/* Wellenformen: 0 Dreieck, 1 Haifisch, 2 Saege steigend,
+ * 3 Saege fallend, 4 Rechteck, 5 breiter Puls, 6 schmaler Puls */
+static sbyte waves[7][256];
+static const byte waveMap12[6] = { 0, 1, 2, 4, 5, 6 };
+static const byte waveMap3[6]  = { 0, 3, 2, 4, 5, 6 };
+
+static MemHandle hStream;
+static Boolean   dacOn;
+static MemHandle hNote;
+static Boolean   noteOn;
+static Boolean   timerPending;
+static TimerHandle hTimer;
+static word      timerId;
+static dword     t0, sent;
+static word      idleTicks;
+static word      tailBlocks;
+
+/* Stimme */
+static dword   ph1, ph2, ph3;
+static sdword  curP, tgtP;          /* Tonhoehe in 1/64 Halbton, * 256 */
+static Boolean gate;
+static sdword  envF, envL;          /* Huellkurven Q16 (0 .. 32767<<16) */
+static byte    stF, stL;            /* 0 aus, 1 Anstieg, 2 Abfall/Halten, 3 Ausklang */
+static sword   f1, f2, f3, f4;      /* Filterstufen */
+static word    lfsr = 0xace1;
+static sword   pinkA;
+static sbyte   echoBuf[ECHO_LEN];
+static word    echoPos;
+static byte    outBuf[SYN_CHUNK];
+
+static void
+BuildWaves(void)
+{
+    word i;
+    sword v;
+
+    for (i = 0; i < 256; i++) {
+        /* Dreieck */
+        if (i < 128) v = -127 + (sword) (2 * i);
+        else v = 127 - (sword) (2 * (i - 128));
+        waves[0][i] = (sbyte) v;
+        /* Haifisch: langsam hoch, schnell herunter */
+        if (i < 192) v = -127 + (sword) ((i * 4) / 3);
+        else v = 127 - (sword) ((i - 192) * 4);
+        if (v > 127) v = 127;
+        if (v < -127) v = -127;
+        waves[1][i] = (sbyte) v;
+        waves[2][i] = (sbyte) ((sword) i - 128);
+        waves[3][i] = (sbyte) (127 - (sword) i);
+        waves[4][i] = (i < 128) ? 100 : -100;
+        waves[5][i] = (i < 77) ? 100 : -100;
+        waves[6][i] = (i < 31) ? 100 : -100;
+    }
+}
+
+/* Tonhoehe (1/64 Halbton, MIDI-Note * 64) -> Phasenschritt je Abtastwert */
+static dword
+PitchToInc(sdword p)
+{
+    word  q, semi, sh;
+    dword inc;
+    word  fn;
+
+    if (p < -72L * 64) p = -72L * 64;
+    if (p > 112L * 64) p = 112L * 64;
+    q = (word) (p + 120L * 64);
+    semi = q >> 6;
+    fn = fineTab[q & 63];
+    inc = incTab[semi % 12];
+    inc = (((inc >> 16) * fn) << 1) + (((inc & 0xffffUL) * fn) >> 15);
+    sh = 19 - semi / 12;
+    return inc >> sh;
+}
+
+static sdword
+RangeOff(byte r)
+{
+    if (r == 0) return -6L * 768;               /* LO: 6 Oktaven tiefer */
+    return ((sdword) r - 3) * 768;              /* 32' -2 ... 2' +2 Oktaven */
+}
+
+static sdword
+Detune(byte f)
+{
+    return (((sdword) f - 70) * 64) / 10;       /* -7 .. +7 Halbtoene */
+}
+
+static void
+EnvStep(sdword *e, byte *st, byte a, byte d, byte s)
+{
+    sdword tgt;
+    word   c;
+
+    switch (*st) {
+    case 1:
+        if ((dword) (ENV_MAX - *e) <= attTab[a]) {
+            *e = ENV_MAX;
+            *st = 2;
+        } else {
+            *e += (sdword) attTab[a];
+        }
+        return;
+    case 2:
+        tgt = ((sdword) s * 32767L / 100) << 16;
+        c = decTab[d];
+        break;
+    case 3:
+        tgt = 0;
+        c = par[P_DECAYON] ? decTab[d] : REL_FAST;
+        break;
+    default:
+        return;
+    }
+    *e += ((tgt - *e) >> 15) * (sdword) c;
+    if (*st == 3 && *e < (16L << 16)) {
+        *e = 0;
+        *st = 0;
+    }
+}
+
+/* Ein Abschnitt von SYN_CHUNK Abtastwerten nach outBuf */
+static void
+RenderChunk(void)
+{
+    word   b, i, o = 0;
+    dword  inc1, inc2, inc3;
+    sword  g1, g2, g3, gN, gv, kq, nz;
+    word   gf;
+    sdword modv, base, tune, bend, om, fq, x, out;
+    byte   wm1, wm2, wm3, kt, pink;
+    sbyte  e;
+    sdword d;
+
+    for (b = 0; b < SYN_CHUNK / SYN_BLOCK; b++) {
+        /* ---- Steuerung je Block ---- */
+        wm1 = waveMap12[par[P_W1]];
+        wm2 = waveMap12[par[P_W2]];
+        wm3 = waveMap3[par[P_W3]];
+
+        /* Modulationsquelle: Oszillator 3 und Rauschen, mal Modulationsrad */
+        modv = ((sdword) waves[wm3][(byte) (ph3 >> 24)] * (100 - par[P_MODMIX])
+                + (sdword) (sbyte) (lfsr >> 8) * par[P_MODMIX]) / 100;
+        modv = modv * par[P_MODW] / 100;
+
+        /* Gleiten */
+        d = tgtP - curP;
+        if (par[P_GLIDEON] && par[P_GLIDE] && (d > 255 || d < -255)) {
+            curP += ((d >> 8) * (sdword) glideTab[par[P_GLIDE]]) >> 7;
+        } else {
+            curP = tgtP;
+        }
+        base = curP >> 8;
+        tune = (((sdword) par[P_TUNE] - 50) * 128) / 50;
+        bend = ((sdword) sBend * 128) / 100;
+        om = par[P_OSCMOD] ? (modv * 384) / 127 : 0;
+        inc1 = PitchToInc(base + RangeOff(par[P_R1]) + tune + bend + om);
+        inc2 = PitchToInc(base + RangeOff(par[P_R2]) + Detune(par[P_F2]) + tune + bend + om);
+        inc3 = PitchToInc((par[P_OSC3KB] ? base + bend : 60L * 64)
+                          + RangeOff(par[P_R3]) + Detune(par[P_F3]) + tune);
+
+        EnvStep(&envF, &stF, par[P_FA], par[P_FD], par[P_FS]);
+        EnvStep(&envL, &stL, par[P_LA], par[P_LD], par[P_LS]);
+
+        /* Filter: alles in Viertel-Halbtoenen */
+        fq = 120 + ((sdword) par[P_CUT] * 320) / 100;          /* Note 30 .. 110 */
+        kt = (par[P_KB1] ? 1 : 0) + (par[P_KB2] ? 2 : 0);
+        fq += ((base - 60L * 64) / 16) * kt / 3;
+        fq += ((sdword) par[P_AMT] * (envF >> 16)) / 13653;    /* bis 5 Oktaven */
+        if (par[P_FMOD]) fq += (modv * 96) / 127;
+        fq -= G_NOTE0 * 4;
+        if (fq < 0) fq = 0;
+        if (fq > G_N - 1) fq = G_N - 1;
+        gf = gTab[(word) fq];
+        kq = (sword) par[P_EMPH] * 176;                        /* Q12, bis 4,3 */
+
+        g1 = par[P_S1] ? (sword) ((par[P_V1] * 64) / 100) : 0;
+        g2 = par[P_S2] ? (sword) ((par[P_V2] * 64) / 100) : 0;
+        g3 = par[P_S3] ? (sword) ((par[P_V3] * 64) / 100) : 0;
+        gN = par[P_SN] ? (sword) ((par[P_NOISE] * 64) / 100) : 0;
+        gv = (sword) (((envL >> 16) * (sdword) par[P_VOL]) / 100);
+        pink = par[P_PINK];
+
+        /* ---- Abtastwerte ---- */
+        for (i = 0; i < SYN_BLOCK; i++, o++) {
+            sword s = 0;
+
+            ph1 += inc1;
+            ph2 += inc2;
+            ph3 += inc3;
+            if (g1) s += (sword) waves[wm1][(byte) (ph1 >> 24)] * g1;
+            if (g2) s += (sword) waves[wm2][(byte) (ph2 >> 24)] * g2;
+            if (g3) s += (sword) waves[wm3][(byte) (ph3 >> 24)] * g3;
+            lfsr = (lfsr >> 1) ^ ((lfsr & 1) ? 0xb400 : 0);
+            if (gN) {
+                nz = (sbyte) (lfsr >> 8);
+                if (pink) {
+                    pinkA += (nz * 16 - pinkA) >> 3;
+                    nz = pinkA >> 2;
+                    if (nz > 127) nz = 127;
+                    if (nz < -127) nz = -127;
+                }
+                s += nz * gN;
+            }
+            /* 4 Tiefpassstufen mit Rueckkopplung (Resonanz) */
+            x = (sdword) s - (((sdword) kq * f4) >> 12);
+            if (x > 16000) x = 16000;
+            if (x < -16000) x = -16000;
+            f1 += (sword) (((sdword) gf * (x - f1)) >> 15);
+            f2 += (sword) (((sdword) gf * ((sdword) f1 - f2)) >> 15);
+            f3 += (sword) (((sdword) gf * ((sdword) f2 - f3)) >> 15);
+            f4 += (sword) (((sdword) gf * ((sdword) f3 - f4)) >> 15);
+            out = (sdword) f4 + (((sdword) f4 * kq) >> 14);
+            out = (out * gv) >> 15;
+            /* Echo */
+            if (sEcho) {
+                e = echoBuf[echoPos];
+                x = (out >> 6) + (((sdword) e * (sEcho == 1 ? 90 : 128)) >> 8);
+                if (x > 127) x = 127;
+                if (x < -127) x = -127;
+                echoBuf[echoPos] = (sbyte) x;
+                if (++echoPos >= (sEcho == 1 ? ECHO_LEN / 2 : ECHO_LEN)) echoPos = 0;
+                out += (sdword) e * 40;
+            }
+            out = (out >> 6) + 128;
+            if (out < 0) out = 0;
+            if (out > 255) out = 255;
+            outBuf[o] = (byte) out;
+        }
+        if (stL == 0 && tailBlocks) tailBlocks--;
+    }
+}
+
+static Boolean
+Running(void)
+{
+    return stL != 0 || tailBlocks != 0;
+}
+
+static void
+ArmPump(word ticks)
+{
+    if (!timerPending) {
+        timerPending = TRUE;
+        hTimer = TimerStart(TIMER_EVENT_ONE_SHOT,
+                            ConstructOptr(GeodeGetProcessHandle(), 0),
+                            ticks, MSG_SP_PUMP, 0, &timerId);
+    }
+}
+
+static void
+StreamOn(void)
+{
+    if (hStream && !dacOn) {
+        if (SoundEnableSampleStream(hStream, SP_STANDARD, SAMPLE_RATE,
+                                    MANUFACTURER_ID_GEOWORKS, 0)
+            == SOUND_ERROR_NO_ERRORS) {
+            dacOn = TRUE;
+            t0 = TimerGetCount();
+            sent = 0;
+        }
+    }
+}
+
+static void
+StreamOff(void)
+{
+    if (dacOn) {
+        SoundDisableSampleStream(hStream);
+        dacOn = FALSE;
+    }
+}
+
+/* Abtastwerte nachschieben, bis wir LOOKAHEAD vor der Uhr sind */
+static void
+Pump(void)
+{
+    dword due;
+    SampleFormatDescription sfd;
+
+    if (!dacOn) return;
+    due = (TimerGetCount() - t0) * 735UL / 4;   /* 11025 / 60 je Tick */
+    if (sent + 2048 < due) sent = due;          /* Luecke: neu ansetzen */
+    sfd.SFD_manufact = MANUFACTURER_ID_GEOWORKS;
+    sfd.SFD_format = 0;                         /* 8-Bit-PCM */
+    sfd.SFD_rate = SAMPLE_RATE;
+    sfd.SFD_playFlags = DACPF_CATENATE;
+    while (Running() && sent < due + LOOKAHEAD) {
+        RenderChunk();
+        SoundPlayToSampleStream(hStream, (const word *) outBuf, SYN_CHUNK, &sfd);
+        sent += SYN_CHUNK;
+    }
+    if (Running()) {
+        idleTicks = 0;
+        ArmPump(1);
+    } else if (++idleTicks < 90) {
+        ArmPump(2);                             /* noch 3 s bereithalten */
+    } else {
+        StreamOff();
+    }
+}
+
+/* Ohne Soundkarte: eine Note auf dem FM-Synthesizer bzw. PC-Lautsprecher */
+static void
+SynthNote(word note, Boolean on)
+{
+    static const word patch[6] = { IP_FLUTE, IP_LEAD_SAWTOOTH, IP_LEAD_SAWTOOTH,
+                                   IP_LEAD_SQUARE, IP_LEAD_SQUARE, IP_LEAD_SQUARE };
+    dword inc;
+    word  hz;
+
+    if (!hNote) return;
+    if (noteOn) {
+        SoundStopMusicNote(hNote);
+        noteOn = FALSE;
+    }
+    if (!on) return;
+    inc = PitchToInc((sdword) note * 64 + RangeOff(par[P_R1])
+                     + (((sdword) par[P_TUNE] - 50) * 128) / 50);
+    hz = (word) (((inc >> 16) * 11025UL) >> 16);
+    if (hz < 20) hz = 20;
+    SoundReallocMusicNote(hNote, hz, DYNAMIC_FF, SSDTT_MSEC, 30000,
+                          (InstrumentPatch) patch[par[P_W1]], IT_STANDARD_TABLE);
+    SoundPlayMusicNote(hNote, SP_STANDARD, 125, 0);
+    noteOn = TRUE;
+}
+
+static void
+NoteEvent(word note, Boolean on)
+{
+    if (sOut == OUT_SYNTH || !hStream) {
+        SynthNote(note, on);
+        return;
+    }
+    if (on) {
+        tgtP = ((sdword) note * 64) << 8;
+        if (!par[P_GLIDEON] || curP == 0) curP = tgtP;
+        if (!gate) {
+            stF = 1;                            /* neu anschlagen */
+            stL = 1;
+        }
+        gate = TRUE;
+        tailBlocks = sEcho ? 700 : 0;           /* Echo ausklingen lassen */
+        if (!dacOn) StreamOn();
+        Pump();
+    } else if (gate) {
+        gate = FALSE;
+        stF = 3;
+        stL = 3;
+    }
+}
+
+static void
+SoundInit(void)
+{
+    word                  voices = 0;
+    SoundDriverCapability cap;
+
+    BuildWaves();
+    if (SoundAllocMusicNote(IP_LEAD_SAWTOOTH, IT_STANDARD_TABLE, 440,
+                            DYNAMIC_FF, SSDTT_MSEC, 100, &hNote)
+        != SOUND_ERROR_NO_ERRORS) {
+        hNote = NullHandle;
+    }
+    hStream = NullHandle;
+    SoundSampleDriverInfo(&voices, &cap);
+    if (voices) {
+        if (SoundAllocSampleStream(&hStream) != SOUND_ERROR_NO_ERRORS) {
+            hStream = NullHandle;
+        }
+    }
+}
+
+static void
+SoundExit(void)
+{
+    if (timerPending) {
+        TimerStop(hTimer, timerId);
+        timerPending = FALSE;
+    }
+    StreamOff();
+    if (hStream) {
+        SoundFreeSampleStream(hStream);
+        hStream = NullHandle;
+    }
+    if (hNote) {
+        if (noteOn) SoundStopMusicNote(hNote);
+        SoundFreeMusicNote(hNote);
+        hNote = NullHandle;
+    }
+}
+
+#pragma code_seg()
+
+/***********************************************************************
+ *              Prozess: Start, Ende, Einstellungen
+ ***********************************************************************/
+
+static const char hexDig[] = "0123456789abcdef";
+
+static void
+WriteHex(const char *key, const byte *p)
+{
+    char buf[2 * NPAR + 1];
+    word i;
+
+    for (i = 0; i < NPAR; i++) {
+        buf[2 * i] = hexDig[p[i] >> 4];
+        buf[2 * i + 1] = hexDig[p[i] & 15];
+    }
+    buf[2 * NPAR] = 0;
+    InitFileWriteString(INI_CAT, key, buf);
+}
+
+static word
+HexVal(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return 0;
+}
+
+/* Hoechstwerte je Regler (Werte aus der INI werden geprueft) */
+static byte
+ParMax(word i)
+{
+    switch (i) {
+    case P_R1: case P_R2: case P_R3:
+    case P_W1: case P_W2: case P_W3:
+        return 5;
+    case P_F2: case P_F3:
+        return 140;
+    case P_OSCMOD: case P_OSC3KB: case P_S1: case P_S2: case P_S3:
+    case P_SN: case P_PINK: case P_FMOD: case P_KB1: case P_KB2:
+    case P_GLIDEON: case P_DECAYON:
+        return 1;
+    }
+    return 100;
+}
+
+static Boolean
+ReadHex(const char *key, byte *p)
+{
+    char buf[2 * NPAR + 4];
+    word n = 0, i;
+    byte v;
+
+    if (InitFileReadStringBuffer(INI_CAT, key, buf, sizeof(buf), &n)) return FALSE;
+    if (n < 2 * NPAR) return FALSE;
+    for (i = 0; i < NPAR; i++) {
+        v = (byte) ((HexVal(buf[2 * i]) << 4) | HexVal(buf[2 * i + 1]));
+        if (v > ParMax(i)) v = ParMax(i);
+        p[i] = v;
+    }
+    return TRUE;
+}
+
+static const char * const slotKey[NSLOT] = { "Speicher1", "Speicher2", "Speicher3", "Speicher4" };
+
+static void
+ReadSettings(void)
+{
+    word w, i;
+
+    memcpy(par, presetTab[0], NPAR);
+    for (i = 0; i < NSLOT; i++) {
+        if (!ReadHex(slotKey[i], slot[i])) memcpy(slot[i], presetTab[0], NPAR);
+    }
+    ReadHex("Klang", par);
+    if (!InitFileReadInteger(INI_CAT, "Auswahl", &w) &&
+        (w < NPRESET || (w >= SLOT_ID && w < SLOT_ID + NSLOT))) sPreset = w;
+    if (!InitFileReadInteger(INI_CAT, "Oktave", &w) && w >= 1 && w <= 5) sOctave = (byte) w;
+    if (!InitFileReadInteger(INI_CAT, "Echo", &w) && w <= 2) sEcho = (byte) w;
+    if (!InitFileReadInteger(INI_CAT, "Ausgabe", &w) && w <= OUT_SYNTH) sOut = (byte) w;
+}
+
+static void
+WriteSettings(void)
+{
+    word i;
+
+    WriteHex("Klang", par);
+    for (i = 0; i < NSLOT; i++) WriteHex(slotKey[i], slot[i]);
+    InitFileWriteInteger(INI_CAT, "Auswahl", sPreset);
+    InitFileWriteInteger(INI_CAT, "Oktave", sOctave);
+    InitFileWriteInteger(INI_CAT, "Echo", sEcho);
+    InitFileWriteInteger(INI_CAT, "Ausgabe", sOut);
+    InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    InitFileCommit();
+}
+
+@method SProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    byte          dc;
+    word          w;
+    Boolean       colKnown;
+
+    MemLock(OptrToHandle(@StrLabels));      /* Texte fuer die ganze Laufzeit */
+    ReadSettings();
+    colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
+    if (colKnown) sRgb = (w != 0);
+    SoundInit();
+    if (!hStream) sOut = OUT_SYNTH;
+
+    @callsuper();
+
+    /* Bei 16 Farben (oder weniger) gleich "16 Farben" waehlen */
+    if (!colKnown) {
+        @call SApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+        dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+        if (dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB) sRgb = 0;
+    }
+    @call SColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+                                    sRgb ? COL_RGB : COL_16, FALSE);
+    @call SPresetList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sPreset, FALSE);
+    @call SOctValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(sOctave, FALSE);
+    @call SEchoList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sEcho, FALSE);
+    @call SOutList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sOut, FALSE);
+    if (!hStream) {
+        /* keine Soundkarte mit Sample-Wiedergabe */
+        @call SOutDigital::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    }
+    @send SSynth::MSG_VIS_REDRAW_ENTIRE_OBJECT();
+}
+
+@method SProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    SoundExit();
+    WriteSettings();
+    MemUnlock(OptrToHandle(@StrLabels));
+    return @callsuper();
+}
+
+@method SProcessClass, MSG_SP_NOTE
+{
+    NoteEvent(note, gate != 0);
+}
+
+@method SProcessClass, MSG_SP_PUMP
+{
+    timerPending = FALSE;
+    Pump();
+}
+
+@method SProcessClass, MSG_SP_SET_OUTPUT
+{
+    if (gate) NoteEvent(0, FALSE);
+    if (noteOn) SynthNote(0, FALSE);
+    sOut = (byte) selection;
+}
+
+@method SProcessClass, MSG_SP_SET_ECHO
+{
+    sEcho = (byte) selection;
+    memset(echoBuf, 0, sizeof(echoBuf));
+    echoPos = 0;
+}
+
+/***********************************************************************
+ *              Inhalt: Tastatur an das Bedienfeld
+ ***********************************************************************/
+
+@method SContentClass, MSG_META_KBD_CHAR
+{
+    if (!(flags & CF_STATE_KEY) &&
+        !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        @call SSynth::MSG_SYN_KEY(character, flags, state);
+        return;
+    }
+    @callsuper();
+}
+
+/* Fenster verliert den Fokus: alle Toene aus */
+@method SContentClass, MSG_META_LOST_SYS_FOCUS_EXCL
+{
+    @callsuper();
+    @send SSynth::MSG_SYN_PANIC();
+}
+
+/***********************************************************************
+ *              Bedienelemente
+ ***********************************************************************/
+
+typedef struct {
+    byte  par;
+    byte  kind;
+    byte  max;
+    byte  lab;
+    sword x;
+    sword y;
+} SynCtl;
+
+#define NCTL 37
+static const SynCtl ctl[NCTL] = {
+    /* Steuerung */
+    { P_TUNE,    K_KNOBC,  100,  0,     36,  ROW1 },
+    { P_VOL,     K_KNOB,   100,  1,     84,  ROW1 },
+    { P_GLIDE,   K_KNOB,   100,  2,     36,  ROW2 },
+    { P_MODMIX,  K_KNOB,   100,  3,     84,  ROW2 },
+    { P_OSCMOD,  K_SWO,    1,    4,     36,  ROW3 },
+    { P_OSC3KB,  K_SWO,    1,    5,     84,  ROW3 },
+    /* Oszillatoren */
+    { P_R1,      K_RANGE,  5,    6,     142, ROW1 },
+    { P_W1,      K_WAVE12, 5,    7,     260, ROW1 },
+    { P_R2,      K_RANGE,  5,    NOLAB, 142, ROW2 },
+    { P_F2,      K_KNOBC,  140,  8,     200, ROW2 },
+    { P_W2,      K_WAVE12, 5,    NOLAB, 260, ROW2 },
+    { P_R3,      K_RANGE,  5,    NOLAB, 142, ROW3 },
+    { P_F3,      K_KNOBC,  140,  9,     200, ROW3 },
+    { P_W3,      K_WAVE3,  5,    NOLAB, 260, ROW3 },
+    /* Mischer */
+    { P_V1,      K_KNOB,   100,  10,    318, ROW1 },
+    { P_S1,      K_SWB,    1,    11,    354, ROW1 },
+    { P_V2,      K_KNOB,   100,  8,     318, ROW2 },
+    { P_S2,      K_SWB,    1,    11,    354, ROW2 },
+    { P_V3,      K_KNOB,   100,  9,     318, ROW3 },
+    { P_S3,      K_SWB,    1,    11,    354, ROW3 },
+    { P_PINK,    K_SWB,    1,    13,    396, ROW1 },
+    { P_NOISE,   K_KNOB,   100,  12,    396, ROW2 },
+    { P_SN,      K_SWB,    1,    11,    396, ROW3 },
+    /* Klangformung */
+    { P_CUT,     K_KNOBC,  100,  14,    448, ROW1 },
+    { P_EMPH,    K_KNOB,   100,  15,    494, ROW1 },
+    { P_AMT,     K_KNOB,   100,  16,    540, ROW1 },
+    { P_FA,      K_KNOB,   100,  17,    448, ROW2 },
+    { P_FD,      K_KNOB,   100,  18,    494, ROW2 },
+    { P_FS,      K_KNOB,   100,  19,    540, ROW2 },
+    { P_LA,      K_KNOB,   100,  17,    448, ROW3 },
+    { P_LD,      K_KNOB,   100,  18,    494, ROW3 },
+    { P_LS,      K_KNOB,   100,  19,    540, ROW3 },
+    { P_FMOD,    K_SWO,    1,    20,    586, ROW1 },
+    { P_KB1,     K_SWO,    1,    21,    586, ROW2 },
+    { P_KB2,     K_SWO,    1,    22,    586, ROW3 },
+    /* links neben der Tastatur */
+    { P_GLIDEON, K_SWO,    1,    2,     WHEEL_PX, SW_Y },
+    { P_DECAYON, K_SWO,    1,    23,    WHEEL_MX, SW_Y },
+};
+
+/***********************************************************************
+ *              Zustand der Oberflaeche (UI-Thread)
+ ***********************************************************************/
+
+static GStateHandle curGs;
+static sword   orgX, orgY;
+static byte    held[8];             /* gedrueckte Tasten (Notennummern) */
+static byte    nHeld;
+static byte    mouseNote = NO_NOTE;
+static byte    lastNote = NO_NOTE;  /* fuer "Ton halten" */
+static byte    sentNote = NO_NOTE;
+static Boolean sentGate;
+static Boolean sHold;
+static sword   dragCtl = -1;        /* Regler, der gezogen wird */
+static sword   dragY0;
+static byte    dragV0;
+static Boolean dragMoved;
+static byte    dragWheel;           /* 1 Tonhoehe, 2 Modulation */
+static Boolean mouseDown;
+
+/***********************************************************************
+ *              Zeichnen
+ ***********************************************************************/
+
+#pragma code_seg("DrawCode")
+
+/* Index (16 Farben), R, G, B */
+static const byte colTab[27][4] = {
+    {  6, 0xA4, 0x6C, 0x3C },   /* Holz */
+    {  0, 0x5A, 0x38, 0x1A },   /* Holzkante */
+    {  0, 0x24, 0x24, 0x26 },   /* Frontplatte */
+    {  7, 0xDA, 0xD8, 0xCE },   /* Beschriftung */
+    {  7, 0xB8, 0xB6, 0xAC },   /* Abschnittstitel */
+    {  8, 0x5C, 0x5C, 0x5C },   /* Trennlinien, Skala */
+    {  0, 0x0E, 0x0E, 0x0E },   /* Reglerrock */
+    {  8, 0x52, 0x52, 0x52 },   /* Reglerrand */
+    {  7, 0xBE, 0xBE, 0xBC },   /* Reglerkappe */
+    { 15, 0xEE, 0xEE, 0xEA },   /* Glanz */
+    {  8, 0x36, 0x36, 0x36 },   /* Zeiger auf der Kappe */
+    { 15, 0xF4, 0xF4, 0xF0 },   /* Zeiger auf dem Rock */
+    { 12, 0xF2, 0x70, 0x26 },   /* Schalter orange an */
+    {  4, 0x7C, 0x3A, 0x16 },   /* Schalter orange aus */
+    {  9, 0x6A, 0xA2, 0xCC },   /* Schalter blau an */
+    {  1, 0x2E, 0x48, 0x5E },   /* Schalter blau aus */
+    { 15, 0xF4, 0xF2, 0xE8 },   /* weisse Taste */
+    {  7, 0xC0, 0xBC, 0xAE },   /* weisse Taste gedrueckt */
+    {  0, 0x16, 0x16, 0x16 },   /* schwarze Taste */
+    {  8, 0x5E, 0x5E, 0x5E },   /* schwarze Taste gedrueckt */
+    {  0, 0x1C, 0x1C, 0x1E },   /* Raederfeld */
+    {  7, 0xA0, 0xA0, 0x9C },   /* Rad */
+    {  8, 0x6C, 0x6C, 0x68 },   /* Rillen */
+    { 15, 0xFF, 0xFF, 0xFF },   /* Marke */
+    { 15, 0xF0, 0xE4, 0xC4 },   /* Schriftzug */
+    {  0, 0x06, 0x06, 0x06 },   /* Schlitz */
+    {  8, 0x80, 0x7C, 0x74 },   /* Tastenfuge */
+};
+
+static void
+GArea(byte c)
+{
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, colTab[c][1], colTab[c][2], colTab[c][3]);
+    else GrSetAreaColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
+}
+
+static void
+GText(byte c)
+{
+    if (sRgb) GrSetTextColor(curGs, CF_RGB, colTab[c][1], colTab[c][2], colTab[c][3]);
+    else GrSetTextColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
+}
+
+static void
+GLine(byte c)
+{
+    if (sRgb) GrSetLineColor(curGs, CF_RGB, colTab[c][1], colTab[c][2], colTab[c][3]);
+    else GrSetLineColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
+}
+
+static void
+Font(word size, Boolean bold)
+{
+    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(size));
+    if (bold) GrSetTextStyle(curGs, TS_BOLD, 0);
+    else GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+
+/* n-tes Feld aus "a|b|c" */
+static const char *
+Field(const char *s, word n, word *len)
+{
+    while (n && *s) {
+        if (*s++ == '|') n--;
+    }
+    *len = 0;
+    while (s[*len] && s[*len] != '|') (*len)++;
+    return s;
+}
+
+static void
+TextCentered(sword cx, sword y, const char *s, word len)
+{
+    word w = GrTextWidth(curGs, s, len);
+    GrDrawText(curGs, cx - (sword) (w / 2), y, s, len);
+}
+
+static void
+FieldCentered(optr o, word n, sword cx, sword y)
+{
+    const char *p;
+    word        len;
+
+    p = Field(STR(o), n, &len);
+    TextCentered(cx, y, p, len);
+}
+
+/* sin/cos in Grad (-180..180), Ergebnis * 1024 */
+static sword
+SinD(sword a)
+{
+    sword s = 1;
+    if (a < 0) {
+        a = -a;
+        s = -1;
+    }
+    if (a > 90) a = 180 - a;
+    return s * (sword) sinDeg[a];
+}
+
+static sword
+CosD(sword a)
+{
+    if (a < 0) a = -a;
+    if (a <= 90) return (sword) sinDeg[90 - a];
+    return -(sword) sinDeg[a - 90];
+}
+
+/* Punkt im Abstand r unter dem Winkel a (0 = oben, im Uhrzeigersinn) */
+static sword
+PolX(sword cx, sword a, sword r)
+{
+    return cx + (sword) (((sdword) SinD(a) * r) / 1024);
+}
+
+static sword
+PolY(sword cy, sword a, sword r)
+{
+    return cy - (sword) (((sdword) CosD(a) * r) / 1024);
+}
+
+/* Stufenregler: oben bleibt eine Luecke fuer die Beschriftung */
+static const sword stepAng[6] = { -140, -95, -50, 50, 95, 140 };
+
+static sword
+StepAngle(word s)
+{
+    return stepAng[s];
+}
+
+/* Kleine Wellenform-Zeichen: je 5 Punkte, x/y -4..4 */
+static const sbyte glyph[7][10] = {
+    { -4,  2, -2, -2,  0,  2,  2, -2,  4,  2 },     /* Dreieck */
+    { -4,  2, -1, -2,  0,  2,  3, -2,  4,  2 },     /* Haifisch */
+    { -4,  2,  0, -2,  0,  2,  4, -2,  4,  2 },     /* Saege */
+    { -4, -2,  0,  2,  0, -2,  4,  2,  4,  2 },     /* Saege fallend */
+    { -4,  2, -4, -2,  0, -2,  0,  2,  4,  2 },     /* Rechteck */
+    { -4,  2, -4, -2, -1, -2, -1,  2,  4,  2 },     /* breit */
+    { -4,  2, -4, -2, -3, -2, -3,  2,  4,  2 },     /* schmal */
+};
+
+static void
+DrawGlyph(sword x, sword y, byte w)
+{
+    word i;
+    for (i = 0; i < 4; i++) {
+        GrDrawLine(curGs, x + glyph[w][2 * i], y + glyph[w][2 * i + 1],
+                   x + glyph[w][2 * i + 2], y + glyph[w][2 * i + 3]);
+    }
+}
+
+static void
+PaintKnob(const SynCtl *c)
+{
+    sword cx = c->x, cy = c->y, a, i, r1;
+    byte  v = par[c->par];
+    Boolean stepped = (c->kind == K_RANGE || c->kind == K_WAVE12 || c->kind == K_WAVE3);
+
+    GArea(CL_PANEL);
+    GrFillEllipse(curGs, cx - 18, cy - 18, cx + 19, cy + 19);
+    /* Skala */
+    GLine(CL_LINE);
+    if (stepped) {
+        for (i = 0; i <= 5; i++) {
+            a = StepAngle(i);
+            GrDrawLine(curGs, PolX(cx, a, 14), PolY(cy, a, 14),
+                       PolX(cx, a, 16), PolY(cy, a, 16));
+        }
+    } else {
+        for (i = 0; i <= 10; i++) {
+            a = -150 + i * 30;
+            r1 = (i == 0 || i == 10 || (i == 5 && c->kind == K_KNOBC)) ? 18 : 16;
+            GrDrawLine(curGs, PolX(cx, a, 14), PolY(cy, a, 14),
+                       PolX(cx, a, r1), PolY(cy, a, r1));
+        }
+    }
+    /* Rock, Kappe, Zeiger */
+    GArea(CL_SKIRT);
+    GrFillEllipse(curGs, cx - 12, cy - 12, cx + 13, cy + 13);
+    GLine(CL_RING);
+    GrDrawEllipse(curGs, cx - 12, cy - 12, cx + 12, cy + 12);
+    GArea(CL_CAP);
+    GrFillEllipse(curGs, cx - 7, cy - 7, cx + 8, cy + 8);
+    GArea(CL_CAPHI);
+    GrFillEllipse(curGs, cx - 5, cy - 5, cx - 1, cy - 1);
+    if (stepped) a = StepAngle(v);
+    else a = -150 + (sword) (((sdword) v * 300) / c->max);
+    GrSetLineWidth(curGs, MakeWWFixed(2));
+    GLine(CL_PTRW);
+    GrDrawLine(curGs, PolX(cx, a, 8), PolY(cy, a, 8), PolX(cx, a, 12), PolY(cy, a, 12));
+    GLine(CL_PTRD);
+    GrDrawLine(curGs, PolX(cx, a, 2), PolY(cy, a, 2), PolX(cx, a, 7), PolY(cy, a, 7));
+    GrSetLineWidth(curGs, MakeWWFixed(1));
+}
+
+/* Beschriftung rund um die Stufenregler (bleibt beim Drehen stehen) */
+static void
+PaintKnobScale(const SynCtl *c)
+{
+    sword a, i;
+
+    if (c->kind == K_RANGE) {
+        Font(7, FALSE);
+        GText(CL_TEXT);
+        for (i = 0; i <= 5; i++) {
+            a = StepAngle(i);
+            FieldCentered(@StrRange, i, PolX(c->x, a, 24), PolY(c->y, a, 24) - 4);
+        }
+    } else if (c->kind == K_WAVE12 || c->kind == K_WAVE3) {
+        GLine(CL_TEXT);
+        for (i = 0; i <= 5; i++) {
+            a = StepAngle(i);
+            DrawGlyph(PolX(c->x, a, 24), PolY(c->y, a, 24),
+                      c->kind == K_WAVE3 ? waveMap3[i] : waveMap12[i]);
+        }
+    }
+}
+
+static void
+PaintSwitch(const SynCtl *c)
+{
+    sword cx = c->x, cy = c->y;
+    Boolean on = par[c->par] != 0;
+    byte  cOn = (c->kind == K_SWO) ? CL_ORANGE : CL_BLUE;
+    byte  cOff = (c->kind == K_SWO) ? CL_ORANGED : CL_BLUED;
+
+    GArea(on ? cOn : cOff);
+    GrFillRect(curGs, cx - 10, cy - 6, cx + 11, cy + 7);
+    /* Wippe: die gedrueckte Haelfte ist dunkel */
+    GArea(on ? cOff : CL_SKIRT);
+    if (on) GrFillRect(curGs, cx - 10, cy + 3, cx + 11, cy + 7);
+    else GrFillRect(curGs, cx - 10, cy - 6, cx + 11, cy - 2);
+    GLine(CL_SKIRT);
+    GrDrawRect(curGs, cx - 11, cy - 7, cx + 11, cy + 7);
+}
+
+static void
+PaintControl(word i)
+{
+    const SynCtl *c = &ctl[i];
+    if (c->kind >= K_SWO) PaintSwitch(c);
+    else PaintKnob(c);
+}
+
+static void
+PaintLabel(word i)
+{
+    const SynCtl *c = &ctl[i];
+    if (c->lab == NOLAB) return;
+    /* Schalter haben laengere Namen: kleinere Schrift */
+    if (c->kind >= K_SWO) Font(7, FALSE);
+    else Font(8, TRUE);
+    GText(CL_TEXT);
+    FieldCentered(@StrLabels, c->lab, c->x, c->y - (c->y > PANEL_H ? 15 : 30));
+}
+
+static void
+Divider(sword y, word n)
+{
+    const char *p;
+    word        len, w;
+
+    GLine(CL_LINE);
+    GrDrawLine(curGs, 428, y, 562, y);
+    Font(7, FALSE);
+    p = Field(STR(@StrDividers), n, &len);
+    w = GrTextWidth(curGs, p, len);
+    GArea(CL_PANEL);
+    GrFillRect(curGs, 494 - (sword) (w / 2) - 3, y - 4, 494 + (sword) (w / 2) + 4, y + 5);
+    GText(CL_TITLE);
+    GrDrawText(curGs, 494 - (sword) (w / 2), y - 4, p, len);
+}
+
+static Boolean
+KeyIsDown(byte note)
+{
+    word i;
+    for (i = 0; i < nHeld; i++) if (held[i] == note) return TRUE;
+    if (sHold && sentGate && note == sentNote) return TRUE;
+    return FALSE;
+}
+
+static byte
+BaseNote(void)
+{
+    return (byte) (12 + 12 * sOctave);
+}
+
+static const byte whiteSemi[7] = { 0, 2, 4, 5, 7, 9, 11 };
+
+static void
+PaintKeys(void)
+{
+    word  i;
+    sword x;
+    byte  n, base = BaseNote();
+
+    for (i = 0; i < NWHITE; i++) {
+        x = KX + (sword) i * KW;
+        n = base + whiteSemi[i % 7] + 12 * (i / 7);
+        GArea(KeyIsDown(n) ? CL_WHITEP : CL_WHITEK);
+        GrFillRect(curGs, x, KTOP, x + KW, KTOP + KH);
+        GLine(CL_KEYLINE);
+        GrDrawLine(curGs, x, KTOP, x, KTOP + KH);
+    }
+    for (i = 0; i < NWHITE - 1; i++) {
+        if (i % 7 == 2 || i % 7 == 6) continue;
+        x = KX + (sword) (i + 1) * KW;
+        n = base + whiteSemi[i % 7] + 12 * (i / 7) + 1;
+        GArea(KeyIsDown(n) ? CL_BLACKP : CL_BLACKK);
+        GrFillRect(curGs, x - 7, KTOP, x + 7, KTOP + KBH);
+    }
+    /* Schatten unter dem Holzbalken */
+    GArea(CL_SKIRT);
+    GrFillRect(curGs, KX, KTOP, PANEL_X1, KTOP + 2);
+}
+
+static void
+PaintWheel(byte which)
+{
+    sword cx = (which == 1) ? WHEEL_PX : WHEEL_MX;
+    sword y, my;
+
+    GArea(CL_SLOT);
+    GrFillRect(curGs, cx - 13, WHEEL_Y - 3, cx + 14, WHEEL_Y + WHEEL_H + 4);
+    GArea(CL_WHEEL);
+    GrFillRect(curGs, cx - 9, WHEEL_Y, cx + 10, WHEEL_Y + WHEEL_H + 1);
+    GLine(CL_RIDGE);
+    for (y = WHEEL_Y + 2; y < WHEEL_Y + WHEEL_H; y += 4) {
+        GrDrawLine(curGs, cx - 9, y, cx + 9, y);
+    }
+    if (which == 1) {
+        my = WHEEL_Y + WHEEL_H / 2 - (sword) (((sword) sBend * (WHEEL_H / 2 - 6)) / 100);
+    } else {
+        my = WHEEL_Y + WHEEL_H - 6 - (sword) (((sword) par[P_MODW] * (WHEEL_H - 12)) / 100);
+    }
+    GArea(CL_MARK);
+    GrFillRect(curGs, cx - 9, my - 2, cx + 10, my + 2);
+}
+
+static void
+PaintPanel(void)
+{
+    word i;
+    static const sword secX[4] = { 59, 202, 358, 517 };
+
+    /* Holzwangen und Frontplatte */
+    GArea(CL_WOOD);
+    GrFillRect(curGs, 0, 0, PANEL_X0, CANVAS_H);
+    GrFillRect(curGs, PANEL_X1, 0, CANVAS_W, CANVAS_H);
+    GArea(CL_PANEL);
+    GrFillRect(curGs, PANEL_X0, 0, PANEL_X1, PANEL_H);
+    GLine(CL_WOODE);
+    GrDrawLine(curGs, PANEL_X0 - 1, 0, PANEL_X0 - 1, CANVAS_H);
+    GrDrawLine(curGs, PANEL_X1, 0, PANEL_X1, CANVAS_H);
+
+    /* Trennlinien und Abschnittstitel */
+    GLine(CL_LINE);
+    GrDrawLine(curGs, 112, 6, 112, PANEL_H - 6);
+    GrDrawLine(curGs, 292, 6, 292, PANEL_H - 6);
+    GrDrawLine(curGs, 424, 6, 424, PANEL_H - 6);
+    Font(13, FALSE);
+    GText(CL_TITLE);
+    for (i = 0; i < 4; i++) FieldCentered(@StrSections, i, secX[i], 185);
+    Divider(66, 0);
+    Divider(126, 1);
+
+    /* Oszillator 1 hat keinen Frequenzregler */
+    Font(8, TRUE);
+    GText(CL_TEXT);
+    FieldCentered(@StrLabels, 14, 200, ROW1 - 30);
+    Font(10, TRUE);
+    FieldCentered(@StrLabels, 10, 200, ROW1 - 6);
+
+    for (i = 0; i < NCTL; i++) {
+        if (ctl[i].y > PANEL_H) continue;
+        PaintLabel(i);
+        PaintKnobScale(&ctl[i]);
+        PaintControl(i);
+    }
+
+    /* Holzbalken mit Schriftzug */
+    GArea(CL_WOOD);
+    GrFillRect(curGs, PANEL_X0, PANEL_H, PANEL_X1, KTOP);
+    GLine(CL_WOODE);
+    GrDrawLine(curGs, PANEL_X0, PANEL_H, PANEL_X1, PANEL_H);
+    Font(10, TRUE);
+    GText(CL_BRAND);
+    GrDrawText(curGs, 14, PANEL_H + 1, STR(@StrBrand), strlen(STR(@StrBrand)));
+
+    /* Raederfeld links */
+    GArea(CL_KBLOCK);
+    GrFillRect(curGs, PANEL_X0, KTOP, KX, CANVAS_H);
+    for (i = 0; i < NCTL; i++) {
+        if (ctl[i].y <= PANEL_H) continue;
+        PaintLabel(i);
+        PaintControl(i);
+    }
+    Font(8, TRUE);
+    GText(CL_TEXT);
+    FieldCentered(@StrLabels, 24, WHEEL_PX, WHEEL_Y - 13);
+    FieldCentered(@StrLabels, 25, WHEEL_MX, WHEEL_Y - 13);
+    PaintWheel(1);
+    PaintWheel(2);
+
+    PaintKeys();
+    GArea(CL_WOOD);
+    GrFillRect(curGs, KX, KTOP + KH, PANEL_X1, CANVAS_H);
+}
+
+/* Direkt zeichnen (ausserhalb von MSG_VIS_DRAW) */
+static Boolean
+BeginDirect(void)
+{
+    curGs = @call SSynth::MSG_VIS_VUP_CREATE_GSTATE();
+    if (!curGs) return FALSE;
+    GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    return TRUE;
+}
+
+static void
+EndDirect(void)
+{
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+static void
+RedrawFull(void)
+{
+    if (BeginDirect()) {
+        PaintPanel();
+        EndDirect();
+    }
+}
+
+static void
+RedrawControl(word i)
+{
+    if (BeginDirect()) {
+        PaintControl(i);
+        EndDirect();
+    }
+}
+
+static void
+RedrawKeys(void)
+{
+    if (BeginDirect()) {
+        PaintKeys();
+        EndDirect();
+    }
+}
+
+static void
+RedrawWheel(byte which)
+{
+    if (BeginDirect()) {
+        PaintWheel(which);
+        EndDirect();
+    }
+}
+
+#pragma code_seg()
+
+/***********************************************************************
+ *              Noten (UI-Thread)
+ ***********************************************************************/
+
+/* Welche Note soll klingen? Zuletzt gedrueckte Taste gewinnt. */
+static void
+UpdateNote(void)
+{
+    byte    n = NO_NOTE;
+    Boolean g = FALSE;
+
+    if (nHeld) {
+        n = held[nHeld - 1];
+        g = TRUE;
+        lastNote = n;
+    } else if (sHold && lastNote != NO_NOTE && sentGate) {
+        n = lastNote;
+        g = TRUE;
+    }
+    if (g) {
+        if (!sentGate || n != sentNote) {
+            @send process::MSG_SP_NOTE(n, 1);
+        }
+        sentNote = n;
+        sentGate = TRUE;
+    } else if (sentGate) {
+        @send process::MSG_SP_NOTE(sentNote, 0);
+        sentGate = FALSE;
+    }
+    RedrawKeys();
+}
+
+static void
+NoteDown(byte n)
+{
+    word i, j;
+
+    for (i = 0; i < nHeld; i++) {
+        if (held[i] == n) {
+            for (j = i; j + 1 < nHeld; j++) held[j] = held[j + 1];
+            nHeld--;
+            break;
+        }
+    }
+    if (nHeld == 8) {
+        for (j = 0; j < 7; j++) held[j] = held[j + 1];
+        nHeld = 7;
+    }
+    held[nHeld++] = n;
+    UpdateNote();
+}
+
+static void
+NoteUp(byte n)
+{
+    word i, j;
+
+    for (i = 0; i < nHeld; i++) {
+        if (held[i] == n) {
+            for (j = i; j + 1 < nHeld; j++) held[j] = held[j + 1];
+            nHeld--;
+            UpdateNote();
+            return;
+        }
+    }
+}
+
+static void
+AllNotesOff(void)
+{
+    nHeld = 0;
+    mouseNote = NO_NOTE;
+    lastNote = NO_NOTE;
+    UpdateNote();
+}
+
+/* Taste unter dem Mauszeiger (Bedienfeld-Koordinaten) */
+static byte
+KeyAt(sword x, sword y)
+{
+    word  i;
+    sword cx;
+
+    if (y < KTOP || y >= KTOP + KH || x < KX || x >= KX + NWHITE * KW) return NO_NOTE;
+    if (y < KTOP + KBH) {
+        for (i = 0; i < NWHITE - 1; i++) {
+            if (i % 7 == 2 || i % 7 == 6) continue;
+            cx = KX + (sword) (i + 1) * KW;
+            if (x >= cx - 7 && x < cx + 7) {
+                return BaseNote() + whiteSemi[i % 7] + 12 * (i / 7) + 1;
+            }
+        }
+    }
+    i = (word) (x - KX) / KW;
+    return BaseNote() + whiteSemi[i % 7] + 12 * (i / 7);
+}
+
+/* Computertastatur (deutsche Belegung):
+ * untere Reihe  Y S X D C V G B H N J M , L . oe -   = c .. e'
+ * obere Reihe   Q 2 W 3 E R 5 T 6 Z 7 U I 9 O 0 P ue = c' .. f'' */
+static const char kLow[] = "ysxdcvgbhnjm,l.\x9a-";
+static const char kHigh[] = "q2w3er5t6z7ui9o0p\x9f";
+
+static byte
+CharToNote(byte ch)
+{
+    word i;
+
+    if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    if (ch == 0x85) ch = 0x9a;                  /* Oe -> oe */
+    if (ch == 0x86) ch = 0x9f;                  /* Ue -> ue */
+    for (i = 0; kLow[i]; i++) {
+        if ((byte) kLow[i] == ch) return BaseNote() + (byte) i;
+    }
+    for (i = 0; kHigh[i]; i++) {
+        if ((byte) kHigh[i] == ch) return BaseNote() + 12 + (byte) i;
+    }
+    return NO_NOTE;
+}
+
+static void
+SetOctave(word o)
+{
+    if (o < 1 || o > 5) return;
+    AllNotesOff();
+    sOctave = (byte) o;
+    RedrawKeys();
+}
+
+static void
+LoadSound(const byte *p)
+{
+    memcpy(par, p, NPAR);
+    RedrawFull();
+}
+
+static void
+SaveSlot(word n)
+{
+    memcpy(slot[n], par, NPAR);
+    sPreset = SLOT_ID + n;
+    @call SPresetList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sPreset, FALSE);
+}
+
+/***********************************************************************
+ *              Bedienfeld
+ ***********************************************************************/
+
+@method SSynthClass, MSG_VIS_RECALC_SIZE
+{
+    return MAKE_SIZE_DWORD(CANVAS_W, CANVAS_H);
+}
+
+@method SSynthClass, MSG_VIS_DRAW
+{
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    curGs = gstate;
+    GrSaveState(gstate);
+    GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    PaintPanel();
+    GrRestoreState(gstate);
+    curGs = NullHandle;
+}
+
+@method SSynthClass, MSG_SYN_SET_PRESET
+{
+    sPreset = selection;
+    if (selection >= SLOT_ID && selection < SLOT_ID + NSLOT) {
+        LoadSound(slot[selection - SLOT_ID]);
+    } else if (selection < NPRESET) {
+        LoadSound(presetTab[selection]);
+    }
+}
+
+@method SSynthClass, MSG_SYN_SET_COLORS
+{
+    sRgb = (selection == COL_RGB);
+    RedrawFull();
+}
+
+@method SSynthClass, MSG_SYN_SET_OCTAVE
+{
+    SetOctave((word) (value >> 16));
+}
+
+@method SSynthClass, MSG_SYN_SET_HOLD
+{
+    sHold = (selectedBooleans & 1) != 0;
+    if (!sHold) UpdateNote();
+}
+
+@method SSynthClass, MSG_SYN_SAVE1
+{
+    SaveSlot(0);
+}
+
+@method SSynthClass, MSG_SYN_SAVE2
+{
+    SaveSlot(1);
+}
+
+@method SSynthClass, MSG_SYN_SAVE3
+{
+    SaveSlot(2);
+}
+
+@method SSynthClass, MSG_SYN_SAVE4
+{
+    SaveSlot(3);
+}
+
+@method SSynthClass, MSG_SYN_PANIC
+{
+    sentGate = sentGate && sHold;   /* gehaltener Ton bleibt */
+    nHeld = 0;
+    mouseNote = NO_NOTE;
+    UpdateNote();
+}
+
+@method SSynthClass, MSG_SYN_KEY
+{
+    byte    lo = (byte) character;
+    Boolean ctrl = ((character >> 8) == CS_CONTROL);
+    Boolean rel = (flags & CF_RELEASE) != 0;
+    Boolean first = (flags & CF_FIRST_PRESS) != 0;
+    byte    n;
+
+    if (ctrl) {
+        if (!rel && first) {
+            switch (lo) {
+            case VC_LEFT:
+                SetOctave(sOctave - 1);
+                @call SOctValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(sOctave, FALSE);
+                return;
+            case VC_RIGHT:
+                SetOctave(sOctave + 1);
+                @call SOctValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(sOctave, FALSE);
+                return;
+            case VC_ESCAPE:
+                sHold = FALSE;
+                @call SHoldGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
+                AllNotesOff();
+                return;
+            case VC_F1:
+                HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+                return;
+            }
+        }
+    } else {
+        n = CharToNote(lo);
+        if (n != NO_NOTE) {
+            if (rel) NoteUp(n);
+            else if (first) NoteDown(n);
+            return;
+        }
+    }
+    if (!rel) @send SContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
+}
+
+/* Bedienelement unter dem Mauszeiger */
+static sword
+CtlAt(sword x, sword y)
+{
+    word   i;
+    sdword dx, dy;
+
+    for (i = 0; i < NCTL; i++) {
+        dx = x - ctl[i].x;
+        dy = y - ctl[i].y;
+        if (ctl[i].kind >= K_SWO) {
+            if (dx >= -12 && dx <= 12 && dy >= -9 && dy <= 9) return (sword) i;
+        } else if (dx * dx + dy * dy <= 18L * 18) {
+            return (sword) i;
+        }
+    }
+    return -1;
+}
+
+static void
+SetWheel(sword y)
+{
+    sword v;
+
+    if (dragWheel == 1) {
+        v = (sword) ((((sdword) (WHEEL_Y + WHEEL_H / 2) - y) * 100) / (WHEEL_H / 2 - 6));
+        if (v > 100) v = 100;
+        if (v < -100) v = -100;
+        if (v == sBend) return;
+        sBend = v;
+    } else {
+        v = (sword) ((((sdword) (WHEEL_Y + WHEEL_H - 6) - y) * 100) / (WHEEL_H - 12));
+        if (v > 100) v = 100;
+        if (v < 0) v = 0;
+        if (v == par[P_MODW]) return;
+        par[P_MODW] = (byte) v;
+    }
+    RedrawWheel(dragWheel);
+}
+
+@method SSynthClass, MSG_META_START_SELECT
+{
+    sword x = (sword) xPosition - pself->VI_bounds.R_left;
+    sword y = (sword) yPosition - pself->VI_bounds.R_top;
+    sword i;
+    byte  n;
+
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    retVal->flags = MRF_PROCESSED;
+    @send SView::MSG_META_GRAB_FOCUS_EXCL();
+
+    i = CtlAt(x, y);
+    if (i >= 0) {
+        if (ctl[i].kind >= K_SWO) {
+            par[ctl[i].par] = !par[ctl[i].par];
+            RedrawControl((word) i);
+            return;
+        }
+        dragCtl = i;
+        dragY0 = y;
+        dragV0 = par[ctl[i].par];
+        dragMoved = FALSE;
+    } else if (y >= WHEEL_Y - 4 && y <= WHEEL_Y + WHEEL_H + 4 &&
+               (x >= WHEEL_PX - 13 && x <= WHEEL_PX + 13)) {
+        dragWheel = 1;
+        SetWheel(y);
+    } else if (y >= WHEEL_Y - 4 && y <= WHEEL_Y + WHEEL_H + 4 &&
+               (x >= WHEEL_MX - 13 && x <= WHEEL_MX + 13)) {
+        dragWheel = 2;
+        SetWheel(y);
+    } else {
+        n = KeyAt(x, y);
+        if (n == NO_NOTE) return;
+        mouseNote = n;
+        NoteDown(n);
+    }
+    mouseDown = TRUE;
+    @call self::MSG_VIS_GRAB_MOUSE();
+}
+
+@method SSynthClass, MSG_META_PTR
+{
+    sword x = xPosition - pself->VI_bounds.R_left;
+    sword y = yPosition - pself->VI_bounds.R_top;
+    const SynCtl *c;
+    sword v, dy;
+    byte  n;
+
+    retVal->flags = MRF_PROCESSED;
+    if (!mouseDown) return;
+    if (dragCtl >= 0) {
+        c = &ctl[dragCtl];
+        dy = dragY0 - y;
+        if (dy > 2 || dy < -2) dragMoved = TRUE;
+        if (c->kind == K_RANGE || c->kind == K_WAVE12 || c->kind == K_WAVE3) {
+            v = (sword) dragV0 + dy / 12;
+        } else {
+            v = (sword) dragV0 + (sword) (((sdword) dy * c->max) / 100);
+        }
+        if (v < 0) v = 0;
+        if (v > c->max) v = c->max;
+        if ((byte) v != par[c->par]) {
+            par[c->par] = (byte) v;
+            RedrawControl((word) dragCtl);
+        }
+    } else if (dragWheel) {
+        SetWheel(y);
+    } else if (mouseNote != NO_NOTE) {
+        /* ueber die Tasten gleiten */
+        n = KeyAt(x, y);
+        if (n != NO_NOTE && n != mouseNote) {
+            NoteUp(mouseNote);
+            mouseNote = n;
+            NoteDown(n);
+        }
+    }
+}
+
+@method SSynthClass, MSG_META_END_SELECT
+{
+    const SynCtl *c;
+
+    retVal->flags = MRF_PROCESSED;
+    if (!mouseDown) return;
+    mouseDown = FALSE;
+    @call self::MSG_VIS_RELEASE_MOUSE();
+    if (dragCtl >= 0) {
+        c = &ctl[dragCtl];
+        /* Stufenregler: Klick ohne Ziehen schaltet eine Stufe weiter */
+        if (!dragMoved &&
+            (c->kind == K_RANGE || c->kind == K_WAVE12 || c->kind == K_WAVE3)) {
+            par[c->par] = (par[c->par] >= c->max) ? 0 : par[c->par] + 1;
+            RedrawControl((word) dragCtl);
+        }
+        dragCtl = -1;
+    } else if (dragWheel) {
+        if (dragWheel == 1) {
+            sBend = 0;                          /* Tonhoehenrad federt zurueck */
+            RedrawWheel(1);
+        }
+        dragWheel = 0;
+    } else if (mouseNote != NO_NOTE) {
+        NoteUp(mouseNote);
+        mouseNote = NO_NOTE;
+    }
+}
