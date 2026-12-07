@@ -11,7 +11,8 @@ eine Tastatur mit drei Oktaven, Tonhöhen- und Modulationsrad.
 
 ## Installation
 
-`fertig/geosynth.geo` (oder die Fehlerprüf-Version `geosynthec.geo`) in den
+`geosynth.geo` (oder die Fehlerprüf-Version `geosynthec.geo`) aus dem
+Download *geosynthy-geo* unter Actions → *Bauen* in den
 Ordner `WORLD` der FreeGEOS-Installation kopieren und im GeoManager
 **GeoSynthy** öffnen. Für den richtigen Klang braucht FreeGEOS eine
 Soundkarte mit Sample-Wiedergabe (in DOSBox: Sound Blaster 16) und genug
