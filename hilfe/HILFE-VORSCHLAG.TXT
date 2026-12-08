@@ -88,6 +88,7 @@ MENÜS
   Klang → Soundkarte (echter Synthesizer) oder FM-Synthesizer /
           PC-Lautsprecher (ohne Soundkarte: einfacher Ton, ohne Filter
           und Kurven)
+  Ansicht → Normale Größe (für 640 × 480) / Groß (für 1024 × 768)
   Ansicht → 16 Farben / Echtfarben
 
 TIPPS

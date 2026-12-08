@@ -38,6 +38,8 @@ typedef struct { word flags; } MouseReturnParams;
 #define HT_NORMAL_HELP 0
 #define TIMER_EVENT_ONE_SHOT 4
 #define MSG_SP_PUMP 1
+#define VOF_GEOMETRY_INVALID 0x80
+#define VOF_WINDOW_INVALID 0x08
 #define VC_ESCAPE 0x9b
 #define C_BLACK 0
 #define ConstructOptr(h, c) 0
@@ -81,6 +83,7 @@ static inline void GrDrawPolygon(GStateHandle g, const Point *p, word n) { word 
 static inline void GrDrawText(GStateHandle g, sword x, sword y, const char *s, word n) { if (!n) n = strlen(s); fprintf(LOG, "TEXT %d %d %.*s\n", x, y, n, s); }
 static inline word GrTextWidth(GStateHandle g, const char *s, word n) { return (word) (n * curFont * 0.58); }
 static inline void GrSaveState(GStateHandle g) {}
+static inline void GrApplyScale(GStateHandle g, WWFixedAsDWord x, WWFixedAsDWord y) { fprintf(LOG, "SCALE %ld\n", (long) x); }
 static inline void GrRestoreState(GStateHandle g) {}
 static inline void GrDestroyState(GStateHandle g) {}
 static inline void GrApplyTranslation(GStateHandle g, WWFixedAsDWord x, WWFixedAsDWord y) {}

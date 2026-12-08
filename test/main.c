@@ -339,6 +339,25 @@ int main(void)
     snap("solo-16farben");
     sRgb = 1;
 
+    /* ---- grosse Ansicht ---- */
+    SSynthClass_MSG_SYN_SET_SIZE(SZ_BIG);
+    CHECK(sBig && SSynthClass_MSG_VIS_RECALC_SIZE() == MAKE_SIZE_DWORD(BIG_W, BIG_H), "gross");
+    load(0);
+    mouse(0, 448 * 8 / 5, 44 * 8 / 5);          /* Filterfrequenz in der grossen Ansicht */
+    mouse(1, 448 * 8 / 5, 44 * 8 / 5 - 32);     /* 32 Bildschirmpunkte = 20 Feldpunkte */
+    mouse(2, 448 * 8 / 5, 44 * 8 / 5 - 32);
+    CHECK(par[P_CUT] == 80, "gross: Regler %d", par[P_CUT]);
+    mouse(0, (KX + KW + 4) * 8 / 5, 340 * 8 / 5);
+    CHECK(sentGate && sentNote == 38, "gross: Taste D, %d", sentNote);
+    mouse(2, (KX + KW + 4) * 8 / 5, 340 * 8 / 5);
+    mouse(0, (KX + KW + 1) * 8 / 5, (KTOP + 20) * 8 / 5);
+    CHECK(sentNote == 37, "gross: schwarze Taste, %d", sentNote);
+    mouse(2, (KX + KW + 1) * 8 / 5, (KTOP + 20) * 8 / 5);
+    load(3);
+    snap("gross");
+    SSynthClass_MSG_SYN_SET_SIZE(SZ_NORMAL);
+    CHECK(!sBig, "wieder normal");
+
     printf(fails ? "\n%d FEHLER\n" : "\nalles in Ordnung\n", fails);
     return fails != 0;
 }

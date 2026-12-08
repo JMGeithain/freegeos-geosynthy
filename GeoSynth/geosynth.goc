@@ -37,6 +37,12 @@
 
 #define CANVAS_W    616
 #define CANVAS_H    352
+/* Grosse Ansicht fuer 1024 x 768: alles 1,6-fach (8/5) */
+#define BIG_W       986
+#define BIG_H       564
+#define BIG_SCALE   ((WWFixedAsDWord) 0x00019999L)
+#define SZ_NORMAL   0
+#define SZ_BIG      1
 #define HELP_FILE   "GeoSynthy Hilfe"
 #define INI_CAT     "GeoSynthy"
 
@@ -176,6 +182,7 @@
 @class SSynthClass, VisClass;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_PRESET;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_COLORS;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_SIZE;
     @message (GEN_VALUE_APPLY_MSG) MSG_SYN_SET_OCTAVE;
     @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_SYN_SET_HOLD;
     @message void MSG_SYN_SAVE1();
@@ -223,7 +230,7 @@
                             "OSZ. 1|AN|RAUSCHEN|WEISS/ROSA|FREQUENZ|"
                             "RESONANZ|KONTUR|ANSTIEG|ABFALL|HALTEN|"
                             "FILTERMOD.|TAST. 1|TAST. 2|AUSKLANG|"
-                            "TONH\x9aHE|MOD.";
+                            "TONH\x85HE|MOD.";
 @chunk char StrSections[] = "STEUERUNG|OSZILLATOREN|MISCHER|KLANGFORMUNG";
 @chunk char StrDividers[] = "FILTERKURVE|LAUTST\x80RKEKURVE";
 @chunk char StrRange[]    = "LO|32|16|8|4|2";
@@ -342,8 +349,30 @@
 
 @object GenInteractionClass SViewMenu = {
     GI_visMoniker = 'A', "Ansicht";
-    GI_comp = @SColorList;
+    GI_comp = @SSizeGroup, @SColorGroup;
     GII_visibility = GIV_POPUP;
+}
+@object GenInteractionClass SSizeGroup = {
+    GI_comp = @SSizeList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass SSizeList = {
+    GI_comp = @SSizeNormal, @SSizeBig;
+    GIGI_selection = SZ_NORMAL;
+    GIGI_destination = @SSynth;
+    GIGI_applyMsg = MSG_SYN_SET_SIZE;
+}
+@object GenItemClass SSizeNormal = {
+    GI_visMoniker = 'N', "Normale Gr\232\247e (640 x 480)";
+    GII_identifier = SZ_NORMAL;
+}
+@object GenItemClass SSizeBig = {
+    GI_visMoniker = 'G', "Gro\247 (1024 x 768)";
+    GII_identifier = SZ_BIG;
+}
+@object GenInteractionClass SColorGroup = {
+    GI_comp = @SColorList;
+    GII_visibility = GIV_SUB_GROUP;
 }
 @object GenItemGroupClass SColorList = {
     GI_comp = @SCol16, @SColRGB;
@@ -483,6 +512,7 @@ static byte    sOut = OUT_DIGITAL;
 static byte    sEcho;
 static word    sPreset;
 static byte    sOctave = 2;
+static byte    sBig;
 
 #define STR(o)  ((char *) LMemDeref(o))
 
@@ -965,6 +995,7 @@ ReadSettings(void)
     if (!InitFileReadInteger(INI_CAT, "Oktave", &w) && w >= 1 && w <= 5) sOctave = (byte) w;
     if (!InitFileReadInteger(INI_CAT, "Echo", &w) && w <= 2) sEcho = (byte) w;
     if (!InitFileReadInteger(INI_CAT, "Ausgabe", &w) && w <= OUT_SYNTH) sOut = (byte) w;
+    if (!InitFileReadInteger(INI_CAT, "Groesse", &w)) sBig = (w == SZ_BIG);
 }
 
 static void
@@ -979,6 +1010,7 @@ WriteSettings(void)
     InitFileWriteInteger(INI_CAT, "Echo", sEcho);
     InitFileWriteInteger(INI_CAT, "Ausgabe", sOut);
     InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    InitFileWriteInteger(INI_CAT, "Groesse", sBig);
     InitFileCommit();
 }
 
@@ -995,6 +1027,10 @@ WriteSettings(void)
     if (colKnown) sRgb = (w != 0);
     SoundInit();
     if (!hStream) sOut = OUT_SYNTH;
+    /* Groesse des Bedienfelds festlegen, bevor die Oberflaeche aufgebaut wird */
+    @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_MANUAL, 0,
+                                        SST_PIXELS | (sBig ? BIG_H : CANVAS_H),
+                                        SST_PIXELS | (sBig ? BIG_W : CANVAS_W));
 
     @callsuper();
 
@@ -1007,6 +1043,7 @@ WriteSettings(void)
     @call SColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
                                     sRgb ? COL_RGB : COL_16, FALSE);
     @call SPresetList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sPreset, FALSE);
+    @call SSizeList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sBig ? SZ_BIG : SZ_NORMAL, FALSE);
     @call SOctValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(sOctave, FALSE);
     @call SEchoList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sEcho, FALSE);
     @call SOutList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sOut, FALSE);
@@ -1575,6 +1612,7 @@ BeginDirect(void)
     curGs = @call SSynth::MSG_VIS_VUP_CREATE_GSTATE();
     if (!curGs) return FALSE;
     GrApplyTranslation(curGs, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    if (sBig) GrApplyScale(curGs, BIG_SCALE, BIG_SCALE);
     return TRUE;
 }
 
@@ -1773,6 +1811,7 @@ SaveSlot(word n)
 
 @method SSynthClass, MSG_VIS_RECALC_SIZE
 {
+    if (sBig) return MAKE_SIZE_DWORD(BIG_W, BIG_H);
     return MAKE_SIZE_DWORD(CANVAS_W, CANVAS_H);
 }
 
@@ -1783,6 +1822,7 @@ SaveSlot(word n)
     curGs = gstate;
     GrSaveState(gstate);
     GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    if (sBig) GrApplyScale(gstate, BIG_SCALE, BIG_SCALE);
     PaintPanel();
     GrRestoreState(gstate);
     curGs = NullHandle;
@@ -1802,6 +1842,32 @@ SaveSlot(word n)
 {
     sRgb = (selection == COL_RGB);
     RedrawFull();
+}
+
+/* Normal <-> Gross: Ansicht neu bemessen, Fenster an die neue Groesse anpassen */
+@method SSynthClass, MSG_SYN_SET_SIZE
+{
+    byte big = (selection == SZ_BIG);
+
+    if (big == sBig) return;
+    AllNotesOff();
+    if (mouseDown) {
+        mouseDown = FALSE;
+        @call self::MSG_VIS_RELEASE_MOUSE();
+    }
+    dragCtl = -1;
+    dragWheel = 0;
+    sBend = 0;
+    sBig = big;
+    @call SView::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+    @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_MANUAL, 0,
+                                        SST_PIXELS | (sBig ? BIG_H : CANVAS_H),
+                                        SST_PIXELS | (sBig ? BIG_W : CANVAS_W));
+    @call self::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_WINDOW_INVALID, VUM_MANUAL);
+    @call SContent::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_WINDOW_INVALID, VUM_MANUAL);
+    @call SView::MSG_GEN_SET_USABLE(VUM_NOW);
+    @call SPrimary::MSG_GEN_RESET_TO_INITIAL_SIZE(VUM_NOW);
+    @send SView::MSG_META_GRAB_FOCUS_EXCL();
 }
 
 @method SSynthClass, MSG_SYN_SET_OCTAVE
@@ -1883,6 +1949,15 @@ SaveSlot(word n)
     if (!rel) @send SContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
 }
 
+/* Bildschirmpunkte -> Bedienfeld-Koordinaten (grosse Ansicht: * 5/8) */
+static sword
+Unscale(sword v)
+{
+    if (!sBig) return v;
+    if (v < 0) return -(sword) (((sdword) -v * 5) / 8);
+    return (sword) (((sdword) v * 5) / 8);
+}
+
 /* Bedienelement unter dem Mauszeiger */
 static sword
 CtlAt(sword x, sword y)
@@ -1925,8 +2000,8 @@ SetWheel(sword y)
 
 @method SSynthClass, MSG_META_START_SELECT
 {
-    sword x = (sword) xPosition - pself->VI_bounds.R_left;
-    sword y = (sword) yPosition - pself->VI_bounds.R_top;
+    sword x = Unscale((sword) xPosition - pself->VI_bounds.R_left);
+    sword y = Unscale((sword) yPosition - pself->VI_bounds.R_top);
     sword i;
     byte  n;
 
@@ -1966,8 +2041,8 @@ SetWheel(sword y)
 
 @method SSynthClass, MSG_META_PTR
 {
-    sword x = xPosition - pself->VI_bounds.R_left;
-    sword y = yPosition - pself->VI_bounds.R_top;
+    sword x = Unscale(xPosition - pself->VI_bounds.R_left);
+    sword y = Unscale(yPosition - pself->VI_bounds.R_top);
     const SynCtl *c;
     sword v, dy;
     byte  n;

@@ -9,6 +9,11 @@ eine Tastatur mit drei Oktaven, Tonhöhen- und Modulationsrad.
 
 *(Bild aus dem Prüfstand; in FreeGEOS mit der URW-Sans-Schrift)*
 
+**Zwei Größen** (Menü *Ansicht*): *Normale Größe* (616 × 352, passt in
+640 × 480) und *Groß* (986 × 564, für 1024 × 768) – dort wird das ganze
+Bedienfeld 1,6-fach gezeichnet, die Schrift als echte größere URW Sans.
+Die Wahl bleibt gespeichert. [Bild der großen Ansicht](bilder/bedienfeld-gross.png)
+
 ## Installation
 
 `geosynth.geo` (oder die Fehlerprüf-Version `geosynthec.geo`) aus dem
@@ -43,8 +48,8 @@ Pfeil links/rechts = Oktave, Esc = alle Töne aus, F1 = Hilfe.
 
 **Menü Klang:** *Klang speichern* in Speicher 1–4; Ausgabe über die
 *Soundkarte* oder – ohne Soundkarte – *FM-Synthesizer / PC-Lautsprecher*
-(dann nur ein einfacher Ton ohne Filter). **Ansicht:** 16 Farben oder
-Echtfarben.
+(dann nur ein einfacher Ton ohne Filter). **Ansicht:** Normale Größe
+oder Groß, 16 Farben oder Echtfarben.
 
 Alle Reglerstellungen, die Speicher, Oktave und Echo stehen beim nächsten
 Start wieder da (GEOS.INI, Abschnitt `[GeoSynthy]`).

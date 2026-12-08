@@ -36,7 +36,8 @@ BEDIENLEISTE
 MENšS
   Klang     Klang speichern in Speicher 1 bis 4; Soundkarte oder
             FM-Synthesizer / PC-Lautsprecher
-  Ansicht   16 Farben / Echtfarben
+  Ansicht   Normale Gr”áe (640x480) / Groá (1024x768);
+            16 Farben / Echtfarben
 
 HILFE
   Die Hilfedatei heiát "GeoSynthy Hilfe" (USERDATA\HELP), Kontext TOC.
