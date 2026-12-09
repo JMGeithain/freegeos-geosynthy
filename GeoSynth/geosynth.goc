@@ -232,7 +232,7 @@
                             "RESONANZ|KONTUR|ANSTIEG|ABFALL|HALTEN|"
                             "FILTERMOD.|TAST. 1|TAST. 2|AUSKLANG|"
                             "TONH\x85HE|MOD.";
-@chunk char StrSections[] = "STEUERUNG|OSZILLATOREN|MISCHER|KLANGFORMUNG";
+@chunk char StrSections[] = "CONTROLLERS|OSCILLATOR BANK|MIXER|MODIFIERS";
 @chunk char StrDividers[] = "FILTERKURVE|LAUTST\x80RKEKURVE";
 @chunk char StrRange[]    = "LO|32|16|8|4|2";
 @chunk char StrBrand[]    = "GeoSynthy";
