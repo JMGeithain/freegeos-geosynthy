@@ -226,12 +226,12 @@
 
 /* Alle sichtbaren Texte des Bedienfelds - im ResEdit uebersetzbar.
  * Felder durch | getrennt; \x80 = Ae, \x9a = oe. */
-@chunk char StrLabels[]   = "STIMMUNG|LAUTST.|GLEITEN|MOD.-MIX|OSZ.-MOD.|"
-                            "OSZ.3 TAST.|LAGE|WELLENFORM|OSZ. 2|OSZ. 3|"
-                            "OSZ. 1|AN|RAUSCHEN|WEISS/ROSA|FREQUENZ|"
+@chunk char StrLabels[]   = "STIMMUNG|LAUTST.|GLIDE|MOD.-MIX|OSZ.-MOD.|"
+                            "OSZ.3 TAST.|RANGE|WELLENFORM|OSZ. 2|OSZ. 3|"
+                            "OSZ. 1|AN|NOISE VOL.|WEISS/ROSA|FREQUENZ|"
                             "RESONANZ|KONTUR|ANSTIEG|ABFALL|HALTEN|"
                             "FILTERMOD.|TAST. 1|TAST. 2|AUSKLANG|"
-                            "TONH\x85HE|MOD.";
+                            "PITCH|MOD.";
 @chunk char StrSections[] = "CONTROLLERS|OSCILLATOR BANK|MIXER|MODIFIERS";
 @chunk char StrDividers[] = "FILTERKURVE|LAUTST\x80RKEKURVE";
 @chunk char StrRange[]    = "LO|32|16|8|4|2";
