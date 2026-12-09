@@ -35,6 +35,7 @@ def meth(m):
 s = re.sub(r'^@method (\w+), (\w+)', meth, s, flags=re.M)
 s = s.replace('@call SSynth::MSG_VIS_VUP_CREATE_GSTATE()', 'mock_create_gstate()')
 s = s.replace('@send process::MSG_SP_NOTE(', 'SProcessClass_MSG_SP_NOTE(')
+s = s.replace('@send, forceQueue self::MSG_SYN_APPLY_SIZE()', 'SSynthClass_MSG_SYN_APPLY_SIZE()')
 s = re.sub(r'@(?:call|send)\s+\w+::MSG_\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)', 'mock_noop()', s)
 s = s.replace('return @callsuper();', 'return 0;').replace('@callsuper();', '')
 s = re.sub(r'@(Str\w+)', r'S_\1', s)

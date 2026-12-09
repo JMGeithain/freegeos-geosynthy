@@ -183,6 +183,7 @@
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_PRESET;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_COLORS;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_SIZE;
+    @message void MSG_SYN_APPLY_SIZE();
     @message (GEN_VALUE_APPLY_MSG) MSG_SYN_SET_OCTAVE;
     @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_SYN_SET_HOLD;
     @message void MSG_SYN_SAVE1();
@@ -1859,14 +1860,23 @@ SaveSlot(word n)
     dragWheel = 0;
     sBend = 0;
     sBig = big;
-    @call SView::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+    /* erst nach dem Schliessen des Menues umbauen */
+    @send, forceQueue self::MSG_SYN_APPLY_SIZE();
+}
+
+/* Das Fenster behaelt sonst seine alte Groesse (beim Verkleinern bliebe
+ * eine graue Flaeche): Hauptfenster kurz abbauen, Ansicht neu bemessen,
+ * wieder aufbauen - GEOS bemisst es dann neu und setzt es in die Mitte. */
+@method SSynthClass, MSG_SYN_APPLY_SIZE
+{
+    @call SPrimary::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
     @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_MANUAL, 0,
                                         SST_PIXELS | (sBig ? BIG_H : CANVAS_H),
                                         SST_PIXELS | (sBig ? BIG_W : CANVAS_W));
     @call self::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_WINDOW_INVALID, VUM_MANUAL);
     @call SContent::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID | VOF_WINDOW_INVALID, VUM_MANUAL);
-    @call SView::MSG_GEN_SET_USABLE(VUM_NOW);
-    @call SPrimary::MSG_GEN_RESET_TO_INITIAL_SIZE(VUM_NOW);
+    @call SPrimary::MSG_GEN_SET_USABLE(VUM_NOW);
+    @call SPrimary::MSG_GEN_BRING_TO_TOP();
     @send SView::MSG_META_GRAB_FOCUS_EXCL();
 }
 
