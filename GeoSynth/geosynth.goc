@@ -1076,13 +1076,12 @@ WriteSettings(void)
 
 /* Hauptfenster auf 50 x 50 setzen: GEOS laesst es dann genau auf die
  * Groesse wachsen, die der Inhalt braucht (Trick aus Charm, RainerB).
- * Muss in einer eigenen Methode geschehen. Danach in die Mitte. */
+ * Muss in einer eigenen Methode geschehen. Die Lage nicht anfassen
+ * (ein "in die Mitte" setzte das Fenster nach oben links). */
 @method SProcessClass, MSG_SP_RESIZE_WIN
 {
     @call SPrimary::MSG_GEN_SET_WIN_SIZE(
                 GET_MM_AND_TYPE(VUM_NOW, WPT_AT_SPECIFIC_POSITION), 50, 50);
-    @call SPrimary::MSG_GEN_SET_WIN_POSITION(
-                GET_MM_AND_TYPE(VUM_NOW, WPT_CENTER), 0, 0);
     @send SView::MSG_META_GRAB_FOCUS_EXCL();
 }
 
