@@ -35,13 +35,13 @@ def meth(m):
 s = re.sub(r'^@method (\w+), (\w+)', meth, s, flags=re.M)
 s = s.replace('@call SSynth::MSG_VIS_VUP_CREATE_GSTATE()', 'mock_create_gstate()')
 s = s.replace('@send process::MSG_SP_NOTE(', 'SProcessClass_MSG_SP_NOTE(')
-s = s.replace('@send, forceQueue self::MSG_SYN_APPLY_SIZE()', 'SSynthClass_MSG_SYN_APPLY_SIZE()')
+s = s.replace('@send, forceQueue process::MSG_SP_RESIZE_WIN()', 'mock_noop()')
 s = re.sub(r'@(?:call|send)\s+\w+::MSG_\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)', 'mock_noop()', s)
 s = s.replace('return @callsuper();', 'return 0;').replace('@callsuper();', '')
 s = re.sub(r'@(Str\w+)', r'S_\1', s)
 assert '@' not in re.sub(r'/\*.*?\*/', '', s, flags=re.S), [l for l in s.split('\n') if '@' in l and '/*' not in l][:5]
 
-head = ['#include "mock.h"', 'void SSynthClass_MSG_SYN_APPLY_SIZE(void);',
+head = ['#include "mock.h"',
         'static struct { struct { sword R_left, R_top; } VI_bounds; } mockSelf, *pself = &mockSelf;']
 for n, v in chunks:
     head.append('static const char S_%s[] = %s;' % (n, v))

@@ -172,6 +172,7 @@
 @class SProcessClass, GenProcessClass;
     @message void MSG_SP_NOTE(word note, word gate);
     @message void MSG_SP_PUMP();
+    @message void MSG_SP_RESIZE_WIN();
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SET_OUTPUT;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SET_ECHO;
 @endc;
@@ -183,7 +184,6 @@
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_PRESET;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_COLORS;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SYN_SET_SIZE;
-    @message void MSG_SYN_APPLY_SIZE();
     @message (GEN_VALUE_APPLY_MSG) MSG_SYN_SET_OCTAVE;
     @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_SYN_SET_HOLD;
     @message void MSG_SYN_SAVE1();
@@ -1074,6 +1074,18 @@ WriteSettings(void)
     Pump();
 }
 
+/* Hauptfenster auf 50 x 50 setzen: GEOS laesst es dann genau auf die
+ * Groesse wachsen, die der Inhalt braucht (Trick aus Charm, RainerB).
+ * Muss in einer eigenen Methode geschehen. Danach in die Mitte. */
+@method SProcessClass, MSG_SP_RESIZE_WIN
+{
+    @call SPrimary::MSG_GEN_SET_WIN_SIZE(
+                GET_MM_AND_TYPE(VUM_NOW, WPT_AT_SPECIFIC_POSITION), 50, 50);
+    @call SPrimary::MSG_GEN_SET_WIN_POSITION(
+                GET_MM_AND_TYPE(VUM_NOW, WPT_CENTER), 0, 0);
+    @send SView::MSG_META_GRAB_FOCUS_EXCL();
+}
+
 @method SProcessClass, MSG_SP_SET_OUTPUT
 {
     if (gate) NoteEvent(0, FALSE);
@@ -1860,24 +1872,16 @@ SaveSlot(word n)
     dragWheel = 0;
     sBend = 0;
     sBig = big;
-    /* erst nach dem Schliessen des Menues umbauen */
-    @send, forceQueue self::MSG_SYN_APPLY_SIZE();
-}
-
-/* Ansicht neu bemessen und dem Hauptfenster ausdruecklich sagen, dass es
- * sich nach seinem Inhalt richten soll (wie GeoLadder) - sonst behaelt
- * es beim Verkleinern seine alte Groesse. Danach wieder in die Mitte. */
-@method SSynthClass, MSG_SYN_APPLY_SIZE
-{
-    @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_DELAYED_VIA_APP_QUEUE, 0,
+    /* Wie im FreeGEOS-Programm Charm: Ansicht kurz ausblenden, neu bemessen,
+     * SOFORT wieder einblenden (sonst schrumpft das Hauptfenster nicht) ... */
+    @call SView::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+    @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_MANUAL, 0,
                                         SST_PIXELS | (sBig ? BIG_H : CANVAS_H),
                                         SST_PIXELS | (sBig ? BIG_W : CANVAS_W));
-    @call self::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID, VUM_DELAYED_VIA_APP_QUEUE);
-    @send SPrimary::MSG_GEN_SET_WIN_SIZE(
-                GET_MM_AND_TYPE(VUM_DELAYED_VIA_APP_QUEUE, WST_AS_DESIRED), 0, 0);
-    @send SPrimary::MSG_GEN_SET_WIN_POSITION(
-                GET_MM_AND_TYPE(VUM_DELAYED_VIA_APP_QUEUE, WPT_CENTER), 0, 0);
-    @send SView::MSG_META_GRAB_FOCUS_EXCL();
+    @call self::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID, VUM_MANUAL);
+    @call SView::MSG_GEN_SET_USABLE(VUM_NOW);
+    /* ... und das Hauptfenster in einem eigenen, nachgeschobenen Schritt */
+    @send, forceQueue process::MSG_SP_RESIZE_WIN();
 }
 
 @method SSynthClass, MSG_SYN_SET_OCTAVE
