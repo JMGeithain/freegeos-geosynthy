@@ -1864,23 +1864,36 @@ SaveSlot(word n)
     @send, forceQueue self::MSG_SYN_APPLY_SIZE();
 }
 
-/* Ein sichtbares Hauptfenster behaelt beim Verkleinern seine alte Groesse.
- * Darum: Fenster ausblenden, Ansicht neu bemessen, dem ausgeblendeten
- * Fenster "Groesse nach Inhalt, mittig" geben und wieder einblenden -
- * dann wird es wie beim Programmstart neu bemessen. */
+/* Hauptfenster haben in FreeGEOS das Merkmal "Groesse beibehalten"
+ * (WPSF_PERSIST): nach jeder Groessenaenderung durch das Programm nehmen sie
+ * ihre aktuelle Groesse, statt sich nach dem Inhalt neu zu bemessen - darum
+ * wurde das Fenster nie kleiner. Also setzen wir die Fenstergroesse selbst
+ * in Bildpunkten: alte Groesse plus/minus Groessenunterschied des
+ * Bedienfelds. Die Fenstermitte bleibt stehen. */
 @method SSynthClass, MSG_SYN_APPLY_SIZE
 {
-    @call SPrimary::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
-    @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_MANUAL, 0,
+    Rectangle r;
+    sword     dw, dh, w, h, x, y;
+
+    @call SPrimary::MSG_VIS_GET_BOUNDS(&r);
+    dw = sBig ? BIG_W - CANVAS_W : CANVAS_W - BIG_W;
+    dh = sBig ? BIG_H - CANVAS_H : CANVAS_H - BIG_H;
+    w = r.R_right - r.R_left + dw;
+    h = r.R_bottom - r.R_top + dh;
+    x = r.R_left - dw / 2;
+    y = r.R_top - dh / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+
+    @call SView::MSG_GEN_SET_FIXED_SIZE(VUM_NOW, 0,
                                         SST_PIXELS | (sBig ? BIG_H : CANVAS_H),
                                         SST_PIXELS | (sBig ? BIG_W : CANVAS_W));
-    @call self::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID, VUM_MANUAL);
+    @call self::MSG_VIS_MARK_INVALID(VOF_GEOMETRY_INVALID, VUM_NOW);
+    /* Groesse in Bildpunkten (ohne SWSS_RATIO = keine Verhaeltnisangabe) */
     @call SPrimary::MSG_GEN_SET_WIN_SIZE(
-                GET_MM_AND_TYPE(VUM_MANUAL, WST_AS_DESIRED), 0, 0);
+                GET_MM_AND_TYPE(VUM_NOW, WST_AS_RATIO_OF_FIELD), w, h);
     @call SPrimary::MSG_GEN_SET_WIN_POSITION(
-                GET_MM_AND_TYPE(VUM_MANUAL, WPT_CENTER), 0, 0);
-    @call SPrimary::MSG_GEN_SET_USABLE(VUM_NOW);
-    @call SPrimary::MSG_GEN_BRING_TO_TOP();
+                GET_MM_AND_TYPE(VUM_NOW, WPT_AT_SPECIFIC_POSITION), x, y);
     @send SView::MSG_META_GRAB_FOCUS_EXCL();
 }
 

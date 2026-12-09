@@ -38,6 +38,7 @@ typedef struct { word flags; } MouseReturnParams;
 #define HT_NORMAL_HELP 0
 #define TIMER_EVENT_ONE_SHOT 4
 #define MSG_SP_PUMP 1
+typedef struct { short R_left, R_top, R_right, R_bottom; } Rectangle;
 #define VOF_GEOMETRY_INVALID 0x80
 #define VOF_WINDOW_INVALID 0x08
 #define VC_ESCAPE 0x9b
