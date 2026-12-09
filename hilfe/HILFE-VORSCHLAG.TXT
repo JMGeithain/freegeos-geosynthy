@@ -32,7 +32,7 @@ Regler bedienen
   ziehen. Lage und Wellenform rasten ein; ein einfacher Klick schaltet eine
   Stufe weiter. Schalter einfach anklicken (hell = an).
 
-STEUERUNG
+CONTROLLERS
   Stimmung        ganzes Instrument ±2 Halbtöne
   Lautst.         Gesamtlautstärke
   Gleiten         wie schnell der Ton zur neuen Note gleitet (Schalter
@@ -44,20 +44,20 @@ STEUERUNG
   Osz.3 Tast.     aus: Oszillator 3 folgt nicht der Tastatur – in der Lage
                   LO ist er dann ein langsamer Modulator (LFO)
 
-OSZILLATOREN
+OSCILLATOR BANK
   Lage            LO, 32′, 16′, 8′, 4′, 2′ (8′ = normale Tonhöhe)
   Frequenz        Oszillator 2 und 3 gegen Oszillator 1 verstimmen,
                   ±7 Halbtöne – leicht verstimmt klingt es breiter
   Wellenform      Dreieck (weich), Haifisch, Sägezahn (hell), Rechteck
                   (hohl), breiter und schmaler Puls (näselnd)
 
-MISCHER
+MIXER
   Pegel und Schalter „AN“ für jeden Oszillator und das Rauschen.
   Weiß/Rosa: aus = weißes, an = rosa (dumpferes) Rauschen.
   Hohe Pegel aller Quellen zusammen übersteuern das Filter leicht – das
   ist gewollt und klingt „fett“.
 
-KLANGFORMUNG
+MODIFIERS
   Frequenz        Grenzfrequenz des Filters – darüber wird es dunkel
   Resonanz        betont die Grenzfrequenz; ganz aufgedreht pfeift das
                   Filter selbst
