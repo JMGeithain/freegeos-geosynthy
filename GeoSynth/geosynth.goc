@@ -22,6 +22,18 @@
  *
  ***********************************************************************/
 
+/* So liest sich diese Datei:
+ * 1. Konstanten und drei eigene Klassen mit ihren Nachrichten.
+ * 2. Ressourcen: Programmobjekt, Symbol, Texte und die Oberflaeche
+ *    (Menues, Bedienleiste, Ansicht) als @object-Beschreibungen.
+ * 3. Gemeinsamer Zustand, dann die Klangerzeugung im Prozess-Thread
+ *    (RenderChunk rechnet die Abtastwerte, Pump schiebt sie an die
+ *    Soundkarte). Der eigentliche Klangablauf beginnt bei NoteEvent.
+ * 4. Start/Ende und Einstellungen (GEOS.INI) im Prozess-Thread.
+ * 5. Bedienfeld im UI-Thread: Tabelle aller Regler (ctl), Zeichnen
+ *    (PaintPanel und Helfer), Notenverwaltung und Maus/Tastatur.
+ * UI- und Prozess-Thread teilen sich par[] und wenige Zustands-
+ * variablen; Noten gehen als MSG_SP_NOTE an den Prozess. */
 @include <stdapp.goh>
 @include <Objects/helpCC.goh>
 #include <timer.h>
@@ -35,12 +47,19 @@
  *              Konstanten
  ***********************************************************************/
 
+/* Bedienfeld in Normalgroesse, in Bildpunkten. Alle Zeichnung und
+ * alle Mauskoordinaten rechnen in diesem festen 616x352-Raster. */
 #define CANVAS_W    616
 #define CANVAS_H    352
 /* Grosse Ansicht fuer 1024 x 768: alles 1,6-fach (8/5) */
 #define BIG_W       986
 #define BIG_H       564
 #define BIG_SCALE   ((WWFixedAsDWord) 0x00019999L)
+/* BIG_SCALE ist der Festkomma-Faktor 1,6 (0x19999 / 0x10000) fuer
+ * GrApplyScale; 616x352 mal 1,6 ergibt gerundet 986x564. SZ_ und
+ * COL_ und OUT_ sind die Kennungen der Auswahlmenues weiter unten,
+ * HELP_FILE der Name der Hilfedatei, INI_CAT der Abschnitt in der
+ * GEOS.INI, unter dem alle Einstellungen stehen. */
 #define SZ_NORMAL   0
 #define SZ_BIG      1
 #define HELP_FILE   "GeoSynthy Hilfe"
@@ -51,6 +70,16 @@
 #define OUT_DIGITAL 0
 #define OUT_SYNTH   1
 
+/* Klangausgabe: 11025 Abtastwerte je Sekunde, 8 Bit. SYN_BLOCK ist
+ * der Steuerschritt: alle 32 Werte (knapp 3 ms) werden Gleiten,
+ * Huellkurven und Filter neu gerechnet. SYN_CHUNK Werte gehen je
+ * Uebergabe an den Sample-Stream. LOOKAHEAD: so viele Werte rechnet
+ * Pump der Uhr voraus (768 sind rund 70 ms), damit eine Taste sofort
+ * klingt, aber kein Loch entsteht. ECHO_LEN ist die Laenge der
+ * Echo-Verzoegerung in Werten (3600 sind rund 0,33 s, kurz die
+ * Haelfte). ENV_MAX ist der Hoechstwert der Huellkurven in Q16
+ * (32767 mal 65536). NO_NOTE ist der Leerwert fuer "keine Note",
+ * ausserhalb jeder gueltigen Notennummer. */
 #define SAMPLE_RATE 11025
 #define SYN_BLOCK       32          /* Abtastwerte je Steuerschritt */
 #define SYN_CHUNK       256         /* Abtastwerte je Uebergabe an den Stream */
@@ -61,6 +90,16 @@
 #define NO_NOTE     0xff
 
 /* Regler - Reihenfolge wie presetTab in sdata.goh */
+/* Die 38 Parameter des Synthesizers als Indizes in par[] und in den
+ * Klangtabellen. Gruppen: Steuerung (Stimmung, Lautstaerke, Gleiten,
+ * Modulationsmischung und zwei Schalter), je Oszillator Lage,
+ * Feinstimmung (nur 2 und 3) und Wellenform, Mischer (Pegel und
+ * An-Schalter je Quelle, Rauschen weiss/rosa), Klangformung
+ * (Filterfrequenz, Resonanz, Kontur, Filter- und Lautstaerkekurve
+ * mit Anstieg/Abfall/Halten, Filtermodulation, Tastaturverfolgung)
+ * und zuletzt Gleiten-/Ausklang-Schalter und Modulationsrad.
+ * Die meisten Werte laufen von 0 bis 100, Schalter 0/1, Lage und
+ * Wellenform 0 bis 5, Feinstimmung 0 bis 140 (Mitte 70). */
 #define P_TUNE      0
 #define P_VOL       1
 #define P_GLIDE     2
@@ -101,10 +140,21 @@
 #define P_MODW      37
 #define NPAR        38
 
+/* Die vier eigenen Klangspeicher bekommen in der Klangliste die
+ * Kennungen 20 bis 23, damit sie nicht mit den 13 fertigen Klaengen
+ * (0 bis 12, NPRESET in sdata.goh) zusammenstossen. */
 #define SLOT_ID     20          /* Kennung der Speicher in der Klangliste */
 #define NSLOT       4
 
 /* Bedienfeld */
+/* Geometrie des Bedienfelds im 616x352-Raster: Frontplatte von
+ * PANEL_X0 bis PANEL_X1 (daneben die Holzwangen) und PANEL_H hoch,
+ * darunter der Holzbalken (RAIL_H) bis KTOP, ab dort die Tastatur.
+ * KX/KW/NWHITE: erste weisse Taste, Tastenbreite und Anzahl
+ * (126 + 22 mal 22 = 610 = PANEL_X1). KH ist die Hoehe der weissen,
+ * KBH die der schwarzen Tasten. ROW1 bis ROW3 sind die drei
+ * Reglerreihen, SW_Y die Schalter ueber den Raedern, WHEEL_Y/H die
+ * Raeder und WHEEL_PX/MX ihre Mitten (Tonhoehe und Modulation). */
 #define PANEL_X0    6
 #define PANEL_X1    610
 #define PANEL_H     208
@@ -125,6 +175,8 @@
 #define WHEEL_MX    92
 
 /* Arten von Bedienelementen */
+/* NOLAB heisst: dieses Bedienelement hat keine eigene Beschriftung
+ * in StrLabels (die Reihenbeschriftung gilt fuer alle drei). */
 #define K_KNOB      0           /* Drehregler 0..max */
 #define K_KNOBC     1           /* Drehregler mit Mittelstellung */
 #define K_RANGE     2           /* Fusslage LO, 32' ... 2' */
@@ -135,6 +187,9 @@
 #define NOLAB       0xff
 
 /* logische Farben: Index fuer 16 Farben, dazu RGB */
+/* Logische Farben des Bedienfelds. Die Reihenfolge ist dieselbe wie
+ * in colTab weiter unten; dort steht zu jeder Farbe ein Index fuer
+ * 16 Farben und ein RGB-Wert fuer Echtfarben. */
 #define CL_WOOD     0
 #define CL_WOODE    1
 #define CL_PANEL    2
@@ -169,6 +224,18 @@
  *              Klassen
  ***********************************************************************/
 
+/* Drei eigene Klassen. SProcessClass ist der Prozess (Klangerzeugung
+ * und Einstellungen), SContentClass der Inhalt der Ansicht (nimmt
+ * Tastatur und Fokus entgegen), SSynthClass das Bedienfeld selbst.
+ * @message meldet eine eigene Nachricht an: MSG_SP_NOTE bringt eine
+ * Note (gate 1 = gedrueckt, 0 = losgelassen) vom UI- in den Prozess-
+ * Thread, MSG_SP_PUMP ist der Timer-Weckruf zum Nachschieben von
+ * Abtastwerten. Die Nachrichten mit GEN_..._APPLY_MSG in Klammern
+ * bekommen ihre Parameter von den Auswahlobjekten der Oberflaeche
+ * (selection bzw. value und selectedBooleans). Die MSG_SYN_...
+ * Nachrichten gehen an das Bedienfeld: Klang, Farben, Groesse,
+ * Oktave, Ton halten, in Speicher 1 bis 4 sichern, alle Toene aus
+ * (PANIC) und ein Tastaturzeichen (KEY). */
 @class SProcessClass, GenProcessClass;
     @message void MSG_SP_NOTE(word note, word gate);
     @message void MSG_SP_PUMP();
@@ -197,11 +264,20 @@
 @classdecl SProcessClass, neverSaved;
 @classdecl SContentClass;
 @classdecl SSynthClass;
+/* @classdecl macht die Klassen fuer die @object-Beschreibungen
+ * bekannt; neverSaved heisst, der Prozesszustand wird nicht in
+ * eine Zustandsdatei geschrieben. */
 
 /***********************************************************************
  *              Programmsymbol, Texte
  ***********************************************************************/
 
+/* Ressourcen sind die vom GOC-Compiler erzeugten Datenbloecke der
+ * Anwendung. AppResource enthaelt das Programmobjekt: GI_comp ist
+ * das Hauptfenster SPrimary, GI_visMoniker die Namens-/Symbol-
+ * varianten fuer GeoManager und Fenster, die gcnList meldet das
+ * Fenster an der Fensterliste an, ATTR_GEN_HELP_FILE nennt die
+ * Hilfedatei fuer F1 und das Fragezeichen in der Titelleiste. */
 @start AppResource;
 
 @object GenApplicationClass SApp = {
@@ -217,6 +293,8 @@
 
 @end AppResource;
 
+/* Symbol und Info-Logo aus den erzeugten .goh-Dateien, als reine
+ * Datenressource (data), nicht als Objekte. */
 @start ICONRESOURCE, data;
 @include "sicon.goh"
 @include "slogo.goh"
@@ -243,6 +321,14 @@
  *              Oberflaeche
  ***********************************************************************/
 
+/* Die Oberflaeche als Objektbaum: SPrimary ist das Hauptfenster mit
+ * Datei-, Klang- und Ansicht-Menue, der Ansicht SView, der Bedien-
+ * leiste und dem Info-Fenster. Die HINT_- und ATTR_-Zeilen sind
+ * Vorgaben an die UI: Fenster nach Wunsch groesse, nicht veraender-
+ * bar und nicht maximierbar (das Bedienfeld hat feste Groesse),
+ * zentriert starten, Hilfekontext TOC. GI_comp listet jeweils die
+ * Kindobjekte; GI_visMoniker ist der sichtbare Text, ein Zeichen
+ * davor der unterstrichene Menuebuchstabe. */
 @start Interface;
 
 @object GenPrimaryClass SPrimary = {
@@ -258,6 +344,11 @@
 
 /* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
 
+/* Datei-Menue: enthaelt nur den Info-Eintrag; Beenden haengt die UI
+ * selbst an. GIV_POPUP macht die Gruppe zum aufklappenden Menue,
+ * GIGT_FILE_MENU kennzeichnet sie als das Datei-Menue. Der Ausloeser
+ * (GenTrigger) sendet MSG_GEN_INTERACTION_INITIATE an das Info-
+ * Fenster, oeffnet es also. */
 @object GenInteractionClass SFileMenu = {
     GI_comp = @SInfoTrigger;
     GII_visibility = GIV_POPUP;
@@ -273,6 +364,9 @@
 }
 
 /* Info-Fenster wie bei GeoMoorhuhn lite, Rechner und Metronom */
+/* Modales Info-Fenster aus Textzeilen (GenGlyph), dem Logo und
+ * einem OK-Knopf, der das Fenster wieder schliesst
+ * (GA_SIGNAL_INTERACTION_COMPLETE, VMO_CANCEL als Standardtext). */
 @object GenInteractionClass SAboutDialog = {
     GI_visMoniker = "Info \237ber GeoSynthy";
     GI_comp = @SAboutLine1, @SAboutLine2, @SAboutLogoGlyph,
@@ -295,6 +389,13 @@
 
 /* ---------- Klang ---------- */
 
+/* Klang-Menue: Untermenue zum Sichern in Speicher 1 bis 4 (jeder
+ * Eintrag sendet seine MSG_SYN_SAVE... an das Bedienfeld SSynth)
+ * und die Auswahl der Ausgabe. Die Auswahlgruppe (GenItemGroup)
+ * meldet jede Wahl mit GIGI_applyMsg an ihr Ziel: hier direkt an
+ * den Prozess (process), weil die Ausgabe dort umgeschaltet wird.
+ * GII_identifier ist der Wert, der als selection ankommt
+ * (OUT_DIGITAL oder OUT_SYNTH). */
 @object GenInteractionClass SSoundMenu = {
     GI_visMoniker = 'K', "Klang";
     GI_comp = @SSaveMenu, @SOutGroup;
@@ -348,6 +449,10 @@
 
 /* ---------- Ansicht ---------- */
 
+/* Ansicht-Menue: Groesse und Farben, beide als Auswahlgruppen an
+ * das Bedienfeld (MSG_SYN_SET_SIZE bzw. MSG_SYN_SET_COLORS). Die
+ * voreingestellten Auswahlen werden beim Start durch die gespeicher-
+ * ten Werte ersetzt. */
 @object GenInteractionClass SViewMenu = {
     GI_visMoniker = 'A', "Ansicht";
     GI_comp = @SSizeGroup, @SColorGroup;
@@ -392,6 +497,13 @@
 
 /* ---------- Bedienfeld: feste Groesse 616 x 352 ---------- */
 
+/* Die Ansicht traegt den Inhalt SContent mit dem Bedienfeld.
+ * GVA_FOCUSABLE und GVA_SEND_ALL_KBD_CHARS: sie nimmt den Tastatur-
+ * fokus und bekommt alle Zeichen (auch die Spieltasten). Die
+ * GVDA_-Zeilen verbieten Rollen ueber den Inhalt hinaus, die feste
+ * Groesse steht im HINT_FIXED_SIZE und wird bei grosser Ansicht
+ * beim Start bzw. Umschalten ersetzt. HINT_DEFAULT_FOCUS/TARGET:
+ * Tastatur geht von Anfang an hierher. */
 @object GenViewClass SView = {
     GVI_content = @SContent;
     GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
@@ -407,6 +519,8 @@
 
 /* ---------- Bedienleiste ---------- */
 
+/* Bedienleiste unter der Ansicht, waagerecht angeordnet und ueber
+ * die Fensterbreite verteilt: Klangliste, Oktave, Echo, Ton halten. */
 @object GenInteractionClass SToolbar = {
     GI_comp = @SPresetBox, @SOctValue, @SEchoBox, @SHoldGroup;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
@@ -422,6 +536,10 @@
     HINT_PLACE_MONIKER_TO_LEFT;
     HINT_CENTER_CHILDREN_VERTICALLY;
 }
+/* Aufklappliste der Klaenge: 13 fertige Klaenge mit Kennung 0 bis
+ * 12 und die vier Speicher mit Kennung SLOT_ID bis SLOT_ID+3. Die
+ * Liste zeigt die aktuelle Auswahl (DISPLAY_CURRENT_SELECTION) und
+ * meldet sie als MSG_SYN_SET_PRESET an das Bedienfeld. */
 @object GenItemGroupClass SPresetList = {
     GI_comp = @SPr0, @SPr1, @SPr2, @SPr3, @SPr4, @SPr5, @SPr6, @SPr7,
               @SPr8, @SPr9, @SPr10, @SPr11, @SPr12,
@@ -450,6 +568,8 @@
 @object GenItemClass SSl3  = { GI_visMoniker = "Speicher 3";     GII_identifier = SLOT_ID + 2; }
 @object GenItemClass SSl4  = { GI_visMoniker = "Speicher 4";     GII_identifier = SLOT_ID + 3; }
 
+/* Oktave als Zahlenfeld 1 bis 5, Schritt 1; jede Aenderung geht als
+ * MSG_SYN_SET_OCTAVE (Wert als WWFixed) an das Bedienfeld. */
 @object GenValueClass SOctValue = {
     GI_visMoniker = 'O', "Oktave:";
     GVLI_value = MakeWWFixed(2);
@@ -460,6 +580,8 @@
     GVLI_applyMsg = MSG_SYN_SET_OCTAVE;
 }
 
+/* Echo-Auswahl aus/kurz/lang (Kennung 0/1/2), direkt an den
+ * Prozess, der den Echopuffer verwaltet (MSG_SP_SET_ECHO). */
 @object GenInteractionClass SEchoBox = {
     GI_visMoniker = 'E', "Echo:";
     GI_comp = @SEchoList;
@@ -478,6 +600,8 @@
 @object GenItemClass SEcho1 = { GI_visMoniker = "Kurz"; GII_identifier = 1; }
 @object GenItemClass SEcho2 = { GI_visMoniker = "Lang"; GII_identifier = 2; }
 
+/* Ankreuzfeld "Ton halten"; meldet den Zustand als Bit 0 in
+ * selectedBooleans an das Bedienfeld (MSG_SYN_SET_HOLD). */
 @object GenBooleanGroupClass SHoldGroup = {
     GI_comp = @SHoldBool;
     GBGI_destination = @SSynth;
@@ -490,6 +614,9 @@
 
 @end Interface;
 
+/* Inhalt der Ansicht: SContent enthaelt nur das Bedienfeld SSynth,
+ * das alles selbst zeichnet und die Maus selbst auswertet; darum
+ * hat das Objekt keine eigenen Felder. */
 @start Content;
 
 @object SContentClass SContent = {
@@ -505,6 +632,13 @@
  *              Gemeinsamer Zustand (beide Threads lesen)
  ***********************************************************************/
 
+/* Gemeinsamer Zustand beider Threads, ohne Sperren: der UI-Thread
+ * schreibt par[] (Regler), slot[][] (Klangspeicher), sBend (Ton-
+ * hoehenrad -100 bis 100), sRgb (1 = Echtfarben), sPreset (aktuelle
+ * Klangkennung), sOctave (1 bis 5) und sBig (grosse Ansicht); der
+ * Prozess-Thread liest par[] bei jedem Steuerschritt und schreibt
+ * sOut (Ausgabe) und sEcho (0/1/2). Einzelne Bytes werden auf dem
+ * 8086 ungeteilt gelesen und geschrieben, darum genuegt das. */
 static byte    par[NPAR];           /* Reglerstellungen */
 static byte    slot[NSLOT][NPAR];   /* Klangspeicher 1..4 */
 static sword   sBend;               /* Tonhoehenrad -100..100 */
@@ -515,6 +649,10 @@ static word    sPreset;
 static byte    sOctave = 2;
 static byte    sBig;
 
+/* STR macht aus einem Ressourcen-Objektzeiger (optr) den Zeiger auf
+ * seinen Text-Chunk. Das geht, weil die StringsUI-Ressource beim
+ * Start gesperrt wird (MemLock in MSG_GEN_PROCESS_OPEN_APPLICATION)
+ * und bis zum Ende gesperrt bleibt. */
 #define STR(o)  ((char *) LMemDeref(o))
 
 /***********************************************************************
@@ -522,6 +660,13 @@ static byte    sBig;
  ***********************************************************************/
 
 #pragma code_seg("SynthCode")
+/* Die Klangerzeugung liegt in einem eigenen Codesegment; am Ende
+ * des Abschnitts schaltet code_seg() wieder auf das Standardsegment.
+ * Alle Rechnung ist Ganzzahl: Tonhoehe in 1/64 Halbton, Phasen als
+ * 32-Bit-Werte (oberstes Byte ist der Tabellenindex), Huellkurven
+ * in Q16, Filterbeiwerte in Q15. Die Tabellen dazu (incTab, fineTab,
+ * gTab, attTab, decTab, glideTab, sinDeg, presetTab) stehen in
+ * sdata.goh und werden von tools/gen_data.py erzeugt. */
 
 /* Wellenformen: 0 Dreieck, 1 Haifisch, 2 Saege steigend,
  * 3 Saege fallend, 4 Rechteck, 5 breiter Puls, 6 schmaler Puls */
@@ -529,6 +674,18 @@ static sbyte waves[7][256];
 static const byte waveMap12[6] = { 0, 1, 2, 4, 5, 6 };
 static const byte waveMap3[6]  = { 0, 3, 2, 4, 5, 6 };
 
+/* Handles und Schalter der Klangausgabe im Prozess-Thread:
+ * hStream ist der Sample-Stream zur Soundkarte (NullHandle, wenn
+ * keine da ist), dacOn sagt, ob er gerade eingeschaltet ist.
+ * hNote ist die eine Musiknote fuer den FM-Synthesizer bzw.
+ * PC-Lautsprecher, noteOn, ob sie gerade klingt. timerPending,
+ * hTimer und timerId gehoeren zum einmaligen Weck-Timer fuer Pump.
+ * t0 ist der Timerstand beim Einschalten des Streams, sent die seit
+ * dem gezaehlten uebergebenen Abtastwerte; aus beiden ergibt sich,
+ * wie weit wir der Uhr voraus sind. idleTicks zaehlt die Pump-
+ * Aufrufe ohne Ton, bis der Stream abgeschaltet wird. tailBlocks
+ * laesst die Wiedergabe nach dem Ausklingen noch weiterlaufen,
+ * damit das Echo ausklingen kann. */
 static MemHandle hStream;
 static Boolean   dacOn;
 static MemHandle hNote;
@@ -541,6 +698,16 @@ static word      idleTicks;
 static word      tailBlocks;
 
 /* Stimme */
+/* Die eine Stimme (das Instrument ist einstimmig): ph1 bis ph3 sind
+ * die Phasen der drei Oszillatoren, curP die aktuelle und tgtP die
+ * Zieltonhoehe (1/64 Halbton, zusaetzlich mal 256, damit das
+ * Gleiten fein abstufen kann), gate, ob eine Taste gehalten wird.
+ * envF/envL sind Filter- und Lautstaerke-Huellkurve, stF/stL ihre
+ * Zustaende. f1 bis f4 sind die vier Tiefpassstufen. lfsr ist das
+ * Schieberegister des Rauschgenerators (Startwert ungleich null,
+ * sonst bliebe es null), pinkA der geglaettete Wert fuer rosa
+ * Rauschen. echoBuf ist die Echo-Verzoegerungsleitung mit Schreib-
+ * position echoPos, outBuf der naechste Block an die Soundkarte. */
 static dword   ph1, ph2, ph3;
 static sdword  curP, tgtP;          /* Tonhoehe in 1/64 Halbton, * 256 */
 static Boolean gate;
@@ -553,6 +720,12 @@ static sbyte   echoBuf[ECHO_LEN];
 static word    echoPos;
 static byte    outBuf[SYN_CHUNK];
 
+/* Baut die sieben Wellentabellen mit je 256 Werten von -127 bis 127
+ * (Rechteck und Pulse nur -100/100, damit sie nicht lauter wirken
+ * als die anderen). Wird einmal beim Start gerufen; danach liest
+ * RenderChunk nur noch. waveMap12/waveMap3 bilden die sechs
+ * Schalterstellungen auf diese Tabellen ab: Oszillator 1 und 2
+ * haben den Haifisch, Oszillator 3 stattdessen die fallende Saege. */
 static void
 BuildWaves(void)
 {
@@ -560,6 +733,12 @@ BuildWaves(void)
     sword v;
 
     for (i = 0; i < 256; i++) {
+        /* Je Tabellenplatz alle sieben Formen: Dreieck steigt und
+         * faellt je eine halbe Periode, Haifisch steigt drei Viertel
+         * und faellt ein Viertel, Saege steigt bzw. faellt ueber die
+         * ganze Periode, Rechteck ist halb an und halb aus, die
+         * Pulse sind rund 30 bzw. 12 Prozent der Periode an
+         * (77 bzw. 31 von 256). */
         /* Dreieck */
         if (i < 128) v = -127 + (sword) (2 * i);
         else v = 127 - (sword) (2 * (i - 128));
@@ -579,6 +758,11 @@ BuildWaves(void)
 }
 
 /* Tonhoehe (1/64 Halbton, MIDI-Note * 64) -> Phasenschritt je Abtastwert */
+/* Rechnet eine Tonhoehe p (1/64 Halbton, MIDI-Note mal 64) in den
+ * Phasenschritt je Abtastwert um: so viel kommt bei jedem Wert zur
+ * 32-Bit-Phase dazu, eine volle Periode ist 2 hoch 32. Eingabe wird
+ * auf Note -72 bis 112 begrenzt, damit die Tabellenindizes stimmen.
+ * Rueckgabe ist der Schritt fuer den jeweiligen Oszillator. */
 static dword
 PitchToInc(sdword p)
 {
@@ -589,6 +773,14 @@ PitchToInc(sdword p)
     if (p < -72L * 64) p = -72L * 64;
     if (p > 112L * 64) p = 112L * 64;
     q = (word) (p + 120L * 64);
+    /* q ist die Tonhoehe um 120 Halbtoene angehoben, damit sie nie
+     * negativ ist: semi ist die ganze Note (plus 120), die unteren
+     * 6 Bit sind der Feinanteil in 1/64 Halbton. incTab gibt den
+     * Schritt der Tonklasse (semi modulo 12), fineTab den Faktor
+     * fuer den Feinanteil (32768 = mal 1). Die Multiplikation ist in
+     * zwei Haelften zerlegt, damit 32 Bit nicht ueberlaufen. Zuletzt
+     * stellt das Schieben die Oktave ein: je Oktave hoeher ein Bit
+     * weniger Schieben, also doppelter Schritt. */
     semi = q >> 6;
     fn = fineTab[q & 63];
     inc = incTab[semi % 12];
@@ -597,6 +789,10 @@ PitchToInc(sdword p)
     return inc >> sh;
 }
 
+/* Versatz der Fusslage in 1/64 Halbton (768 = eine Oktave):
+ * Stellung 0 (LO) liegt sechs Oktaven tief - so wird Oszillator 3
+ * zum langsamen Modulator -, 32 Fuss zwei Oktaven tief, 8 Fuss ist
+ * die normale Tonhoehe, 2 Fuss zwei Oktaven hoch. */
 static sdword
 RangeOff(byte r)
 {
@@ -604,12 +800,20 @@ RangeOff(byte r)
     return ((sdword) r - 3) * 768;              /* 32' -2 ... 2' +2 Oktaven */
 }
 
+/* Feinstimmung der Oszillatoren 2 und 3: Regler 0 bis 140, Mitte
+ * 70, ergibt -7 bis +7 Halbtoene in Zehntel-Halbton-Schritten
+ * (64 ist ein Halbton, geteilt durch 10 also 6,4 je Schritt). */
 static sdword
 Detune(byte f)
 {
     return (((sdword) f - 70) * 64) / 10;       /* -7 .. +7 Halbtoene */
 }
 
+/* Ein Steuerschritt (32 Abtastwerte) einer Huellkurve. e ist der
+ * Wert in Q16, st der Zustand (1 Anstieg, 2 Abfall/Halten, 3 Aus-
+ * klang, 0 aus), a/d/s sind die Regler Anstieg, Abfall und Halten
+ * (0 bis 100). Veraendert Wert und Zustand an Ort und Stelle; wird
+ * fuer Filter- und Lautstaerkekurve mit denselben Regeln gerufen. */
 static void
 EnvStep(sdword *e, byte *st, byte a, byte d, byte s)
 {
@@ -617,6 +821,9 @@ EnvStep(sdword *e, byte *st, byte a, byte d, byte s)
     word   c;
 
     switch (*st) {
+    /* Anstieg: attTab[a] ist der Zuwachs je Steuerschritt; ist der
+     * Rest bis zum Hoechstwert kleiner, wird genau auf ENV_MAX
+     * gesetzt und in den Abfall gewechselt. */
     case 1:
         if ((dword) (ENV_MAX - *e) <= attTab[a]) {
             *e = ENV_MAX;
@@ -626,10 +833,16 @@ EnvStep(sdword *e, byte *st, byte a, byte d, byte s)
         }
         return;
     case 2:
+        /* Abfall/Halten: Ziel ist der Haltepegel s Prozent des
+         * Hoechstwerts, decTab[d] bestimmt, wie schnell es dorthin
+         * geht (exponentiell, siehe unten). */
         tgt = ((sdword) s * 32767L / 100) << 16;
         c = decTab[d];
         break;
     case 3:
+        /* Ausklang nach dem Loslassen: Ziel null, Zeit wie der
+         * Abfall, wenn der Ausklang-Schalter an ist, sonst REL_FAST
+         * (sehr kurz, rund 8 ms). */
         tgt = 0;
         c = par[P_DECAYON] ? decTab[d] : REL_FAST;
         break;
@@ -637,6 +850,12 @@ EnvStep(sdword *e, byte *st, byte a, byte d, byte s)
         return;
     }
     *e += ((tgt - *e) >> 15) * (sdword) c;
+    /* Exponentieller Schritt zum Ziel: der Abstand wird um den
+     * Anteil c/32768 kleiner. Erst durch 32768 teilen, dann mal c,
+     * damit das Produkt in 32 Bit bleibt. Im Ausklang wird unter
+     * einem kleinen Rest (16 von 32767) hart auf null und aus
+     * gesetzt, weil der exponentielle Schritt sonst nie ganz
+     * ankaeme und der Ton nie enden wuerde. */
     if (*st == 3 && *e < (16L << 16)) {
         *e = 0;
         *st = 0;
@@ -644,6 +863,10 @@ EnvStep(sdword *e, byte *st, byte a, byte d, byte s)
 }
 
 /* Ein Abschnitt von SYN_CHUNK Abtastwerten nach outBuf */
+/* Rechnet 256 Abtastwerte in outBuf (8 Bit ohne Vorzeichen, Mitte
+ * 128), in acht Steuerschritten zu je 32 Werten. Liest par[], sBend
+ * und sEcho und fuehrt Phasen, Huellkurven, Filter, Rauschen und
+ * Echo weiter. Laeuft nur im Prozess-Thread, gerufen von Pump. */
 static void
 RenderChunk(void)
 {
@@ -657,23 +880,42 @@ RenderChunk(void)
     sdword d;
 
     for (b = 0; b < SYN_CHUNK / SYN_BLOCK; b++) {
+        /* Steuerung einmal je Block statt je Wert: das spart Rechen-
+         * zeit und ist bei knapp 3 ms je Block unhoerbar. */
         /* ---- Steuerung je Block ---- */
         wm1 = waveMap12[par[P_W1]];
         wm2 = waveMap12[par[P_W2]];
         wm3 = waveMap3[par[P_W3]];
 
         /* Modulationsquelle: Oszillator 3 und Rauschen, mal Modulationsrad */
+        /* Modulationssignal -127 bis 127: Mischung aus Oszillator 3
+         * (aktuelle Tabellenstelle) und Rauschen (oberstes Byte des
+         * Schieberegisters) nach Mod.-Mix, dann mal Modulationsrad.
+         * Ohne Rad (0) gibt es keine Modulation. */
         modv = ((sdword) waves[wm3][(byte) (ph3 >> 24)] * (100 - par[P_MODMIX])
                 + (sdword) (sbyte) (lfsr >> 8) * par[P_MODMIX]) / 100;
         modv = modv * par[P_MODW] / 100;
 
         /* Gleiten */
+        /* Zieltonhoehe minus aktuelle: ist Gleiten an und der Abstand
+         * groesser als ein 1/64 Halbton (256 in der mal-256-Skala),
+         * rueckt curP um einen Anteil des Abstands nach (glideTab);
+         * sonst springt die Tonhoehe sofort ans Ziel. */
         d = tgtP - curP;
         if (par[P_GLIDEON] && par[P_GLIDE] && (d > 255 || d < -255)) {
             curP += ((d >> 8) * (sdword) glideTab[par[P_GLIDE]]) >> 7;
         } else {
             curP = tgtP;
         }
+        /* Grundtonhoehe ohne den mal-256-Anteil. Dazu kommen
+         * Stimmung (Regler 0 bis 100, Mitte 50, plus/minus 128 =
+         * 2 Halbtoene), Tonhoehenrad (plus/minus 100 ergibt ebenfalls
+         * plus/minus 2 Halbtoene) und bei eingeschalteter Osz.-
+         * Modulation das Modulationssignal (voll ausgesteuert
+         * plus/minus 384 = 6 Halbtoene). Oszillator 1 und 2 bekommen
+         * alles, Oszillator 3 weder Rad noch Modulation; folgt er
+         * der Tastatur nicht, spielt er fest Note 60 (mittleres C)
+         * plus Lage und Feinstimmung - in LO also als LFO. */
         base = curP >> 8;
         tune = (((sdword) par[P_TUNE] - 50) * 128) / 50;
         bend = ((sdword) sBend * 128) / 100;
@@ -683,10 +925,24 @@ RenderChunk(void)
         inc3 = PitchToInc((par[P_OSC3KB] ? base + bend : 60L * 64)
                           + RangeOff(par[P_R3]) + Detune(par[P_F3]) + tune);
 
+        /* Beide Huellkurven einen Steuerschritt weiter. */
         EnvStep(&envF, &stF, par[P_FA], par[P_FD], par[P_FS]);
         EnvStep(&envL, &stL, par[P_LA], par[P_LD], par[P_LS]);
 
         /* Filter: alles in Viertel-Halbtoenen */
+        /* Grenzfrequenz als Notennummer in Viertel-Halbtoenen:
+         * Frequenzregler 0 bis 100 ergibt Note 30 bis 110. Die
+         * Tastatur-Verfolgung addiert ein, zwei oder drei Drittel
+         * des Abstands der gespielten Note von Note 60 (Schalter 1
+         * zaehlt 1, Schalter 2 zaehlt 2, beide zusammen voll). Die
+         * Kontur addiert bis zu 240 Viertel-Halbtoene (5 Oktaven),
+         * wenn die Filterkurve voll ausgesteuert ist und der Kontur-
+         * regler auf 100 steht. Filtermodulation addiert bis zu
+         * plus/minus 96 (2 Oktaven). gTab beginnt bei Note G_NOTE0,
+         * darum wird deren Viertelwert abgezogen und auf die
+         * Tabellenlaenge begrenzt. gf ist der Filterbeiwert in Q15,
+         * kq die Resonanz-Rueckkopplung in Q12 (Regler mal 176,
+         * hoechstens rund 4,3 - genug fuer Eigenschwingung). */
         fq = 120 + ((sdword) par[P_CUT] * 320) / 100;          /* Note 30 .. 110 */
         kt = (par[P_KB1] ? 1 : 0) + (par[P_KB2] ? 2 : 0);
         fq += ((base - 60L * 64) / 16) * kt / 3;
@@ -698,6 +954,10 @@ RenderChunk(void)
         gf = gTab[(word) fq];
         kq = (sword) par[P_EMPH] * 176;                        /* Q12, bis 4,3 */
 
+        /* Pegel der vier Quellen (0 bis 64, nur wenn der zugehoerige
+         * An-Schalter an ist) und Gesamtpegel gv aus Lautstaerke-
+         * kurve mal Lautstaerkeregler. pink merkt sich die Rausch-
+         * art fuer den Block. */
         g1 = par[P_S1] ? (sword) ((par[P_V1] * 64) / 100) : 0;
         g2 = par[P_S2] ? (sword) ((par[P_V2] * 64) / 100) : 0;
         g3 = par[P_S3] ? (sword) ((par[P_V3] * 64) / 100) : 0;
@@ -706,15 +966,26 @@ RenderChunk(void)
         pink = par[P_PINK];
 
         /* ---- Abtastwerte ---- */
+        /* Jetzt die 32 Werte mit den eben gerechneten Vorgaben. */
         for (i = 0; i < SYN_BLOCK; i++, o++) {
             sword s = 0;
 
+            /* Phasen weiterdrehen; das oberste Byte waehlt den
+             * Tabellenwert. Die Oszillatoren laufen immer, auch wenn
+             * sie im Mischer aus sind - so bleibt die Modulation
+             * durch Oszillator 3 unabhaengig vom Mischer. */
             ph1 += inc1;
             ph2 += inc2;
             ph3 += inc3;
             if (g1) s += (sword) waves[wm1][(byte) (ph1 >> 24)] * g1;
             if (g2) s += (sword) waves[wm2][(byte) (ph2 >> 24)] * g2;
             if (g3) s += (sword) waves[wm3][(byte) (ph3 >> 24)] * g3;
+            /* Rauschen: 16-Bit-Schieberegister, bei einer 1 am
+             * Ausgang wird das Polynom 0xb400 eingemischt. Das
+             * oberste Byte als vorzeichenbehafteter Wert ist das
+             * weisse Rauschen; rosa entsteht durch Glaetten (pinkA
+             * rueckt je Wert ein Achtel zum Ziel) und bleibt dadurch
+             * dumpfer. Auch das Register laeuft immer weiter. */
             lfsr = (lfsr >> 1) ^ ((lfsr & 1) ? 0xb400 : 0);
             if (gN) {
                 nz = (sbyte) (lfsr >> 8);
@@ -727,6 +998,14 @@ RenderChunk(void)
                 s += nz * gN;
             }
             /* 4 Tiefpassstufen mit Rueckkopplung (Resonanz) */
+            /* Eingang ist die Summe der Quellen minus Rueckkopplung
+             * vom Filterausgang f4 (Resonanz), auf plus/minus 16000
+             * begrenzt, damit die Stufen nicht ueberlaufen. Jede
+             * Stufe rueckt um den Anteil gf/32768 zum Eingang der
+             * Stufe nach - vier solche Stufen geben 24 dB je Oktave.
+             * Der Ausgang wird mit wachsender Resonanz etwas
+             * angehoben (f4 mal kq durch 16384) und dann mit der
+             * Lautstaerkekurve multipliziert. */
             x = (sdword) s - (((sdword) kq * f4) >> 12);
             if (x > 16000) x = 16000;
             if (x < -16000) x = -16000;
@@ -737,6 +1016,13 @@ RenderChunk(void)
             out = (sdword) f4 + (((sdword) f4 * kq) >> 14);
             out = (out * gv) >> 15;
             /* Echo */
+            /* Echo als Verzoegerungsleitung: der alte Wert e wird
+             * zum Ausgang addiert (e mal 40), und der neue Eingang
+             * ist der trockene Wert plus ein Anteil des alten
+             * (kurz 90/256, lang 128/256 = die Haelfte), begrenzt
+             * auf den Bytebereich. Die Schreibposition laeuft
+             * kreisfoermig ueber die halbe bzw. ganze Pufferlaenge;
+             * das ergibt die Wiederholungszeit. */
             if (sEcho) {
                 e = echoBuf[echoPos];
                 x = (out >> 6) + (((sdword) e * (sEcho == 1 ? 90 : 128)) >> 8);
@@ -746,21 +1032,32 @@ RenderChunk(void)
                 if (++echoPos >= (sEcho == 1 ? ECHO_LEN / 2 : ECHO_LEN)) echoPos = 0;
                 out += (sdword) e * 40;
             }
+            /* Auf 8 Bit ohne Vorzeichen bringen: durch 64 teilen,
+             * Mitte 128 addieren, hart auf 0 bis 255 begrenzen. */
             out = (out >> 6) + 128;
             if (out < 0) out = 0;
             if (out > 255) out = 255;
             outBuf[o] = (byte) out;
         }
+        /* Ist die Lautstaerkekurve aus, zaehlt der Echo-Nachlauf
+         * herunter; Running() haelt die Wiedergabe so lange offen. */
         if (stL == 0 && tailBlocks) tailBlocks--;
     }
 }
 
+/* Laeuft noch ein Ton oder der Echo-Nachlauf? Pump rechnet nur
+ * dann neue Werte und schaltet den Stream sonst nach einer Weile
+ * ab. */
 static Boolean
 Running(void)
 {
     return stL != 0 || tailBlocks != 0;
 }
 
+/* Stellt den einmaligen Weck-Timer, der nach ticks Timer-Ticks
+ * (60 je Sekunde) MSG_SP_PUMP an den Prozess schickt. timerPending
+ * verhindert doppelte Timer; die Nachricht loescht es wieder.
+ * Ziel ist der Prozess selbst (GeodeGetProcessHandle, Objekt 0). */
 static void
 ArmPump(word ticks)
 {
@@ -772,6 +1069,9 @@ ArmPump(word ticks)
     }
 }
 
+/* Schaltet den Sample-Stream ein (Standardprioritaet, 11025 Hz),
+ * falls vorhanden und aus. Nur bei Erfolg wird dacOn gesetzt und
+ * die Zeitrechnung (t0, sent) neu begonnen. */
 static void
 StreamOn(void)
 {
@@ -786,6 +1086,8 @@ StreamOn(void)
     }
 }
 
+/* Schaltet den Stream ab, behaelt aber das Handle fuer den
+ * naechsten Ton. */
 static void
 StreamOff(void)
 {
@@ -796,6 +1098,11 @@ StreamOff(void)
 }
 
 /* Abtastwerte nachschieben, bis wir LOOKAHEAD vor der Uhr sind */
+/* Kern der Zeitsteuerung im Prozess-Thread: vergleicht, wie viele
+ * Werte seit t0 faellig waeren (due), mit den schon uebergebenen
+ * (sent), und rechnet so viele Bloecke nach, bis wir LOOKAHEAD
+ * Werte voraus sind. Danach stellt sie den Timer fuer den naechsten
+ * Aufruf oder schaltet den Stream nach Stille ab. */
 static void
 Pump(void)
 {
@@ -803,17 +1110,30 @@ Pump(void)
     SampleFormatDescription sfd;
 
     if (!dacOn) return;
+    /* due: vergangene Timer-Ticks mal 735/4 Werte je Tick
+     * (11025 durch 60). Sind wir mehr als 2048 Werte (rund 0,19 s)
+     * hinterher, war der Strom abgerissen; dann wird sent auf due
+     * gesetzt und die Luecke uebersprungen statt aufgeholt. */
     due = (TimerGetCount() - t0) * 735UL / 4;   /* 11025 / 60 je Tick */
     if (sent + 2048 < due) sent = due;          /* Luecke: neu ansetzen */
+    /* Formatbeschreibung fuer die Uebergabe: 8-Bit-PCM mit
+     * SAMPLE_RATE, DACPF_CATENATE haengt den Block an die schon
+     * wartenden an, statt sie zu ersetzen. */
     sfd.SFD_manufact = MANUFACTURER_ID_GEOWORKS;
     sfd.SFD_format = 0;                         /* 8-Bit-PCM */
     sfd.SFD_rate = SAMPLE_RATE;
     sfd.SFD_playFlags = DACPF_CATENATE;
+    /* Bloecke rechnen und uebergeben, bis der Vorlauf erreicht ist
+     * oder der Ton (samt Echo-Nachlauf) zu Ende ist. */
     while (Running() && sent < due + LOOKAHEAD) {
         RenderChunk();
         SoundPlayToSampleStream(hStream, (const word *) outBuf, SYN_CHUNK, &sfd);
         sent += SYN_CHUNK;
     }
+    /* Ton laeuft: in einem Tick wieder nachsehen. Ton aus: noch
+     * 90 Aufrufe im Abstand von 2 Ticks (zusammen 3 s) bereit-
+     * halten, damit kurze Pausen den Stream nicht abschalten,
+     * danach StreamOff. */
     if (Running()) {
         idleTicks = 0;
         ArmPump(1);
@@ -825,6 +1145,10 @@ Pump(void)
 }
 
 /* Ohne Soundkarte: eine Note auf dem FM-Synthesizer bzw. PC-Lautsprecher */
+/* Ersatzweg ohne Sample-Soundkarte: spielt nur die Grundnote von
+ * Oszillator 1 (Lage und Stimmung, ohne Filter und Huellkurven) als
+ * Musiknote. note ist die Notennummer, on druecken oder loslassen.
+ * Der Klang (patch) folgt grob der Wellenform von Oszillator 1. */
 static void
 SynthNote(word note, Boolean on)
 {
@@ -833,12 +1157,20 @@ SynthNote(word note, Boolean on)
     dword inc;
     word  hz;
 
+    /* Ohne Musiknoten-Handle geht gar nichts. Eine klingende Note
+     * wird immer erst gestoppt, auch beim Loslassen und vor der
+     * naechsten Note (einstimmig). */
     if (!hNote) return;
     if (noteOn) {
         SoundStopMusicNote(hNote);
         noteOn = FALSE;
     }
     if (!on) return;
+    /* Aus dem Phasenschritt die Frequenz zurueckrechnen
+     * (Schritt durch 2 hoch 32 mal Abtastrate, in zwei Schritten
+     * gegen Ueberlauf), mindestens 20 Hz. Die Note wird mit neuer
+     * Frequenz und Klang umgelegt (Dauer 30000 ms als Obergrenze,
+     * gestoppt wird von Hand) und angespielt. */
     inc = PitchToInc((sdword) note * 64 + RangeOff(par[P_R1])
                      + (((sdword) par[P_TUNE] - 50) * 128) / 50);
     hz = (word) (((inc >> 16) * 11025UL) >> 16);
@@ -849,6 +1181,9 @@ SynthNote(word note, Boolean on)
     noteOn = TRUE;
 }
 
+/* Eine gespielte Note im Prozess-Thread, aus MSG_SP_NOTE. Waehlt
+ * den Ausgabeweg: FM/Lautsprecher, wenn so eingestellt oder kein
+ * Sample-Stream da ist, sonst den echten Synthesizer. */
 static void
 NoteEvent(word note, Boolean on)
 {
@@ -856,6 +1191,14 @@ NoteEvent(word note, Boolean on)
         SynthNote(note, on);
         return;
     }
+        /* Neue Zieltonhoehe. Ohne Gleiten (oder beim allerersten
+         * Ton, curP noch 0) springt die Tonhoehe sofort dorthin.
+         * Die Huellkurven schlagen nur neu an, wenn vorher keine
+         * Taste gehalten wurde (gate aus) - gebundenes Spiel setzt
+         * sie nicht zurueck, wie beim Vorbild. tailBlocks 700
+         * Bloecke sind rund 2 s Echo-Nachlauf. Stream einschalten
+         * und sofort Werte nachschieben, damit es ohne Verzoegerung
+         * klingt. */
     if (on) {
         tgtP = ((sdword) note * 64) << 8;
         if (!par[P_GLIDEON] || curP == 0) curP = tgtP;
@@ -867,6 +1210,9 @@ NoteEvent(word note, Boolean on)
         tailBlocks = sEcho ? 700 : 0;           /* Echo ausklingen lassen */
         if (!dacOn) StreamOn();
         Pump();
+        /* Loslassen wirkt nur, wenn wirklich eine Taste gehalten
+         * war: beide Kurven gehen in den Ausklang. Die Notennummer
+         * spielt dabei keine Rolle (einstimmig). */
     } else if (gate) {
         gate = FALSE;
         stF = 3;
@@ -874,6 +1220,11 @@ NoteEvent(word note, Boolean on)
     }
 }
 
+/* Beim Start: Wellentabellen bauen, eine Musiknote fuer den Ersatz-
+ * weg anfordern (Platzhalter 440 Hz, wird je Note umgelegt) und,
+ * wenn der Sample-Treiber Stimmen meldet, einen Sample-Stream
+ * anfordern. Jeder Fehlschlag laesst das Handle auf NullHandle;
+ * der Aufrufer stellt dann auf den Ersatzweg um. */
 static void
 SoundInit(void)
 {
@@ -895,6 +1246,9 @@ SoundInit(void)
     }
 }
 
+/* Beim Ende in umgekehrter Reihenfolge aufraeumen: Timer stoppen,
+ * Stream abschalten und freigeben, Musiknote stoppen und freigeben.
+ * Die Handles werden auf NullHandle gesetzt. */
 static void
 SoundExit(void)
 {
@@ -920,8 +1274,14 @@ SoundExit(void)
  *              Prozess: Start, Ende, Einstellungen
  ***********************************************************************/
 
+/* Einstellungen stehen in der GEOS.INI im Abschnitt INI_CAT. Ein
+ * ganzer Klang (38 Parameter) wird als Hex-Zeichenkette mit zwei
+ * Zeichen je Parameter gespeichert, damit er in einen INI-Wert
+ * passt. hexDig sind die Ziffern dafuer. */
 static const char hexDig[] = "0123456789abcdef";
 
+/* Schreibt die NPAR Parameter ab p als Hex-Zeichenkette unter key
+ * in die INI: hohes Halbbyte zuerst, am Ende die Null. */
 static void
 WriteHex(const char *key, const byte *p)
 {
@@ -936,6 +1296,8 @@ WriteHex(const char *key, const byte *p)
     InitFileWriteString(INI_CAT, key, buf);
 }
 
+/* Wert einer Hex-Ziffer (nur kleine Buchstaben, wie WriteHex sie
+ * schreibt); alles andere ergibt 0. */
 static word
 HexVal(char c)
 {
@@ -945,6 +1307,9 @@ HexVal(char c)
 }
 
 /* Hoechstwerte je Regler (Werte aus der INI werden geprueft) */
+/* Groesster gueltiger Wert des Parameters i: Lage und Wellenform
+ * bis 5, Feinstimmung bis 140, Schalter bis 1, alles andere bis
+ * 100. Damit kann ein veraenderter INI-Wert keine Tabelle sprengen. */
 static byte
 ParMax(word i)
 {
@@ -962,6 +1327,9 @@ ParMax(word i)
     return 100;
 }
 
+/* Liest einen Klang aus der INI nach p. Rueckgabe FALSE, wenn der
+ * Eintrag fehlt oder zu kurz ist; p bleibt dann unveraendert.
+ * Jeder Wert wird auf ParMax begrenzt. */
 static Boolean
 ReadHex(const char *key, byte *p)
 {
@@ -979,8 +1347,16 @@ ReadHex(const char *key, byte *p)
     return TRUE;
 }
 
+/* INI-Schluessel der vier Klangspeicher. */
 static const char * const slotKey[NSLOT] = { "Speicher1", "Speicher2", "Speicher3", "Speicher4" };
 
+/* Liest alle Einstellungen beim Start in den gemeinsamen Zustand.
+ * Ausgangspunkt ist immer der Grundklang (presetTab[0]): erst
+ * damit fuellen, dann gespeicherte Werte darueberlegen, so ist
+ * auch bei fehlender INI alles gueltig. Zahlenwerte werden nur
+ * uebernommen, wenn das Lesen klappt (Rueckgabe 0) und der Wert im
+ * erlaubten Bereich liegt. Die Farben liest die Startmethode
+ * selbst, weil sie dafuer noch die Anzeige pruefen muss. */
 static void
 ReadSettings(void)
 {
@@ -999,6 +1375,9 @@ ReadSettings(void)
     if (!InitFileReadInteger(INI_CAT, "Groesse", &w)) sBig = (w == SZ_BIG);
 }
 
+/* Schreibt Klang, Speicher und alle Auswahlwerte in die INI und
+ * uebernimmt sie mit InitFileCommit endgueltig. Gerufen beim
+ * Schliessen der Anwendung. */
 static void
 WriteSettings(void)
 {
@@ -1015,6 +1394,15 @@ WriteSettings(void)
     InitFileCommit();
 }
 
+/* Start der Anwendung im Prozess-Thread. @method ist der GOC-
+ * Handler fuer eine Nachricht; @call ruft ein Objekt direkt und
+ * wartet auf das Ergebnis, @send stellt die Nachricht in die
+ * Warteschlange des Ziel-Threads, @callsuper gibt an die Oberklasse
+ * weiter. Ablauf: Texte sperren, Einstellungen und Klangausgabe
+ * bereitmachen, Fenstergroesse festlegen, Oberflaeche durch die
+ * Oberklasse aufbauen lassen, dann alle Auswahlobjekte auf den
+ * gespeicherten Stand bringen (FALSE heisst: nur anzeigen, keine
+ * Apply-Nachricht ausloesen). */
 @method SProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 {
     DisplayScheme ds;
@@ -1022,10 +1410,17 @@ WriteSettings(void)
     word          w;
     Boolean       colKnown;
 
+    /* StringsUI-Ressource fuer die ganze Laufzeit sperren, damit
+     * STR() jederzeit auf die Texte zeigen kann. Dann Einstellungen
+     * lesen; ob Farben gespeichert sind, merken (colKnown). */
     MemLock(OptrToHandle(@StrLabels));      /* Texte fuer die ganze Laufzeit */
     ReadSettings();
     colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
     if (colKnown) sRgb = (w != 0);
+    /* Klangausgabe anfordern; ohne Sample-Stream ist nur der
+     * Ersatzweg moeglich, also Ausgabe darauf stellen. Die feste
+     * Groesse der Ansicht muss vor dem Aufbau der Oberflaeche
+     * stehen, sonst bemisst sich das Fenster falsch. */
     SoundInit();
     if (!hStream) sOut = OUT_SYNTH;
     /* Groesse des Bedienfelds festlegen, bevor die Oberflaeche aufgebaut wird */
@@ -1034,8 +1429,13 @@ WriteSettings(void)
                                         SST_PIXELS | (sBig ? BIG_W : CANVAS_W));
 
     @callsuper();
+    /* Jetzt baut die Oberklasse Fenster und Menues auf. */
 
     /* Bei 16 Farben (oder weniger) gleich "16 Farben" waehlen */
+    /* Nur wenn keine Farben gespeichert sind, entscheidet die
+     * Anzeige: Echtfarben bleiben nur bei 8-Bit-Farbe, 8-Bit-Grau
+     * oder RGB, sonst wird auf 16 Farben gestellt. Danach alle
+     * Auswahlobjekte auf den gelesenen Stand setzen. */
     if (!colKnown) {
         @call SApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
         dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
@@ -1048,6 +1448,9 @@ WriteSettings(void)
     @call SOctValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(sOctave, FALSE);
     @call SEchoList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sEcho, FALSE);
     @call SOutList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sOut, FALSE);
+    /* Ohne Sample-Stream den Menueeintrag Soundkarte sperren und
+     * das Bedienfeld einmal ganz neu zeichnen lassen (@send, weil
+     * das Zeichnen im UI-Thread geschieht). */
     if (!hStream) {
         /* keine Soundkarte mit Sample-Wiedergabe */
         @call SOutDigital::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
@@ -1055,6 +1458,9 @@ WriteSettings(void)
     @send SSynth::MSG_VIS_REDRAW_ENTIRE_OBJECT();
 }
 
+/* Ende der Anwendung: Klangausgabe freigeben, Einstellungen
+ * sichern, Textressource entsperren und das Ergebnis der Ober-
+ * klasse zurueckgeben. */
 @method SProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
 {
     SoundExit();
@@ -1063,17 +1469,24 @@ WriteSettings(void)
     return @callsuper();
 }
 
+/* Note vom UI-Thread (note und gate aus der Nachrichtendefinition):
+ * an NoteEvent weitergeben, gate als Wahrheitswert. */
 @method SProcessClass, MSG_SP_NOTE
 {
     NoteEvent(note, gate != 0);
 }
 
+/* Weckruf des Timers: erst timerPending loeschen, damit Pump einen
+ * neuen Timer stellen darf, dann Werte nachschieben. */
 @method SProcessClass, MSG_SP_PUMP
 {
     timerPending = FALSE;
     Pump();
 }
 
+/* Ausgabe umgeschaltet (selection aus der Auswahlgruppe): erst
+ * jeden klingenden Ton auf beiden Wegen stoppen, dann sOut setzen,
+ * damit kein Ton auf dem alten Weg haengen bleibt. */
 @method SProcessClass, MSG_SP_SET_OUTPUT
 {
     if (gate) NoteEvent(0, FALSE);
@@ -1081,6 +1494,8 @@ WriteSettings(void)
     sOut = (byte) selection;
 }
 
+/* Echo aus/kurz/lang gewaehlt: Stufe merken und Puffer leeren,
+ * damit kein alter Rest in der neuen Laenge wiederholt wird. */
 @method SProcessClass, MSG_SP_SET_ECHO
 {
     sEcho = (byte) selection;
@@ -1092,6 +1507,11 @@ WriteSettings(void)
  *              Inhalt: Tastatur an das Bedienfeld
  ***********************************************************************/
 
+/* Tastaturzeichen am Inhalt der Ansicht. Normale Zeichen ohne
+ * Alt/Strg gehen als MSG_SYN_KEY direkt ans Bedienfeld (dort wird
+ * gespielt); Steuertasten (CF_STATE_KEY) und Alt-/Strg-Kombina-
+ * tionen gehen an die Oberklasse, damit Menues und Systemtasten
+ * weiter funktionieren. */
 @method SContentClass, MSG_META_KBD_CHAR
 {
     if (!(flags & CF_STATE_KEY) &&
@@ -1103,6 +1523,9 @@ WriteSettings(void)
 }
 
 /* Fenster verliert den Fokus: alle Toene aus */
+/* Fokusverlust: Oberklasse zuerst, dann PANIC ans Bedienfeld
+ * schicken, damit kein Ton haengen bleibt, wenn das Fenster den
+ * Fokus verliert (ein gehaltener Ton darf bleiben, siehe dort). */
 @method SContentClass, MSG_META_LOST_SYS_FOCUS_EXCL
 {
     @callsuper();
@@ -1113,6 +1536,13 @@ WriteSettings(void)
  *              Bedienelemente
  ***********************************************************************/
 
+/* Beschreibung eines Bedienelements auf der Frontplatte: par ist
+ * der Parameter in par[], kind die Art (K_...), max der Hoechst-
+ * wert, lab der Index der Beschriftung in StrLabels oder NOLAB,
+ * x/y die Mitte im 616x352-Raster. ctl[] ist die ganze Frontplatte
+ * als Tabelle; Zeichnen, Treffertest und Ziehen lesen nur sie.
+ * Das Modulationsrad steht nicht darin, es hat kein eigenes
+ * Reglerobjekt, nur den Parameter P_MODW. */
 typedef struct {
     byte  par;
     byte  kind;
@@ -1172,6 +1602,18 @@ static const SynCtl ctl[NCTL] = {
  *              Zustand der Oberflaeche (UI-Thread)
  ***********************************************************************/
 
+/* Zustand der Oberflaeche im UI-Thread: curGs ist der Grafik-
+ * zustand (GState) des laufenden Zeichnens, orgX/orgY der Ursprung
+ * des Bedienfelds im Fenster. held[] sind die gerade gedrueckten
+ * Noten in Druckreihenfolge (hoechstens 8), nHeld ihre Anzahl.
+ * mouseNote ist die mit der Maus gespielte Note, lastNote die
+ * zuletzt gespielte fuer "Ton halten", sentNote/sentGate das, was
+ * zuletzt an den Prozess geschickt wurde. sHold ist der Schalter
+ * Ton halten. dragCtl ist der gezogene Regler (-1 = keiner) mit
+ * Start-Y, Startwert und der Merke, ob wirklich gezogen wurde
+ * (Klick ohne Ziehen schaltet Stufenregler weiter). dragWheel:
+ * 1 Tonhoehenrad, 2 Modulationsrad, 0 keins. mouseDown sagt, ob
+ * die Maustaste auf dem Bedienfeld gedrueckt ist. */
 static GStateHandle curGs;
 static sword   orgX, orgY;
 static byte    held[8];             /* gedrueckte Tasten (Notennummern) */
@@ -1193,8 +1635,17 @@ static Boolean mouseDown;
  ***********************************************************************/
 
 #pragma code_seg("DrawCode")
+/* Zeichnen im UI-Thread, eigenes Codesegment. Alles zeichnet in
+ * den 616x352-Koordinaten des Bedienfelds; MSG_VIS_DRAW und
+ * BeginDirect verschieben (und bei grosser Ansicht skalieren) den
+ * GState vorher, sodass keine Zeichenfunktion die Groesse kennen
+ * muss. Neu gezeichnet wird moeglichst nur das geaenderte Stueck:
+ * ein Regler, ein Rad oder die Tastatur. */
 
 /* Index (16 Farben), R, G, B */
+/* Zu jeder logischen Farbe (CL_...) der naechste Index der
+ * 16-Farben-Palette und der RGB-Wert fuer Echtfarben, in derselben
+ * Reihenfolge wie die CL_-Konstanten. */
 static const byte colTab[27][4] = {
     {  6, 0xA4, 0x6C, 0x3C },   /* Holz */
     {  0, 0x5A, 0x38, 0x1A },   /* Holzkante */
@@ -1225,6 +1676,9 @@ static const byte colTab[27][4] = {
     {  8, 0x80, 0x7C, 0x74 },   /* Tastenfuge */
 };
 
+/* Fuellfarbe c im aktuellen GState setzen, je nach sRgb als RGB
+ * oder als Palettenindex. GText und GLine machen dasselbe fuer
+ * Schrift- und Linienfarbe. */
 static void
 GArea(byte c)
 {
@@ -1246,6 +1700,9 @@ GLine(byte c)
     else GrSetLineColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
 }
 
+/* Schrift fuer die Beschriftungen: URW Sans in der angegebenen
+ * Groesse (in Bedienfeld-Koordinaten, die Skalierung der grossen
+ * Ansicht macht sie echt groesser), fett an oder aus. */
 static void
 Font(word size, Boolean bold)
 {
@@ -1255,6 +1712,9 @@ Font(word size, Boolean bold)
 }
 
 /* n-tes Feld aus "a|b|c" */
+/* Sucht das n-te durch | getrennte Feld in s, ohne zu kopieren:
+ * Rueckgabe ist der Anfang, len bekommt die Laenge (das Feld ist
+ * nicht nullterminiert, darum immer mit Laenge zeichnen). */
 static const char *
 Field(const char *s, word n, word *len)
 {
@@ -1266,6 +1726,8 @@ Field(const char *s, word n, word *len)
     return s;
 }
 
+/* Text der Laenge len mittig um cx zeichnen; y ist die Grundlinie
+ * wie bei GrDrawText. */
 static void
 TextCentered(sword cx, sword y, const char *s, word len)
 {
@@ -1273,6 +1735,7 @@ TextCentered(sword cx, sword y, const char *s, word len)
     GrDrawText(curGs, cx - (sword) (w / 2), y, s, len);
 }
 
+/* n-tes Feld des Text-Chunks o mittig um cx zeichnen. */
 static void
 FieldCentered(optr o, word n, sword cx, sword y)
 {
@@ -1284,6 +1747,10 @@ FieldCentered(optr o, word n, sword cx, sword y)
 }
 
 /* sin/cos in Grad (-180..180), Ergebnis * 1024 */
+/* Sinus aus der Tabelle sinDeg (0 bis 90 Grad, Werte mal 1024):
+ * Vorzeichen und Winkel ueber 90 Grad werden auf den Tabellen-
+ * bereich zurueckgefaltet. CosD nutzt dieselbe Tabelle verschoben.
+ * So braucht das Zeichnen keine Fliesskommazahlen. */
 static sword
 SinD(sword a)
 {
@@ -1305,6 +1772,10 @@ CosD(sword a)
 }
 
 /* Punkt im Abstand r unter dem Winkel a (0 = oben, im Uhrzeigersinn) */
+/* Polarkoordinaten fuer Reglerskalen und Zeiger: Winkel 0 ist
+ * oben, positive Winkel gehen im Uhrzeigersinn. PolY zieht den
+ * Cosinus-Anteil ab, weil die Bildschirm-Y-Achse nach unten zeigt.
+ * Die 1024 ist die Skalierung der Sinustabelle. */
 static sword
 PolX(sword cx, sword a, sword r)
 {
@@ -1318,6 +1789,9 @@ PolY(sword cy, sword a, sword r)
 }
 
 /* Stufenregler: oben bleibt eine Luecke fuer die Beschriftung */
+/* Winkel der sechs Stufen (Lage und Wellenform): unten links bis
+ * unten rechts, oben bleibt die Luecke fuer die Beschriftung.
+ * StepAngle liest nur diese Tabelle (Stufe 0 bis 5). */
 static const sword stepAng[6] = { -140, -95, -50, 50, 95, 140 };
 
 static sword
@@ -1327,6 +1801,9 @@ StepAngle(word s)
 }
 
 /* Kleine Wellenform-Zeichen: je 5 Punkte, x/y -4..4 */
+/* Die sieben Wellenformen als kleine Liniensymbole rund um die
+ * Wellenform-Regler, in derselben Reihenfolge wie waves[].
+ * DrawGlyph verbindet die fuenf Punkte mit vier Linien um x/y. */
 static const sbyte glyph[7][10] = {
     { -4,  2, -2, -2,  0,  2,  2, -2,  4,  2 },     /* Dreieck */
     { -4,  2, -1, -2,  0,  2,  3, -2,  4,  2 },     /* Haifisch */
@@ -1347,16 +1824,26 @@ DrawGlyph(sword x, sword y, byte w)
     }
 }
 
+/* Einen Drehregler samt Skala zeichnen (nicht die Beschriftungen
+ * rundherum, die bleiben beim Drehen stehen). Liest den Wert aus
+ * par[c->par]. Erst wird der Bereich mit Plattenfarbe uebermalt,
+ * damit der alte Zeiger verschwindet - das genuegt als Neuzeichnen
+ * nur des geaenderten Reglers. */
 static void
 PaintKnob(const SynCtl *c)
 {
     sword cx = c->x, cy = c->y, a, i, r1;
     byte  v = par[c->par];
     Boolean stepped = (c->kind == K_RANGE || c->kind == K_WAVE12 || c->kind == K_WAVE3);
+    /* Loeschkreis um den Regler, etwas groesser als die Skala. */
 
     GArea(CL_PANEL);
     GrFillEllipse(curGs, cx - 18, cy - 18, cx + 19, cy + 19);
     /* Skala */
+    /* Stufenregler bekommen sechs Striche an den Stufenwinkeln.
+     * Stetige Regler bekommen elf Striche von -150 bis +150 Grad
+     * (alle 30 Grad); die Enden und bei Mittelstellung auch die
+     * Mitte sind laenger. */
     GLine(CL_LINE);
     if (stepped) {
         for (i = 0; i <= 5; i++) {
@@ -1373,6 +1860,12 @@ PaintKnob(const SynCtl *c)
         }
     }
     /* Rock, Kappe, Zeiger */
+    /* Reglerkoerper: dunkler Rock, Rand, helle Kappe mit Glanzpunkt
+     * links oben. Der Zeigerwinkel kommt bei Stufen aus der Tabelle,
+     * sonst aus dem Wert: -150 Grad bei 0 bis +150 Grad bei max.
+     * Gezeichnet wird er in zwei Stuecken (hell auf dem Rock, dunkel
+     * auf der Kappe) mit doppelter Linienbreite, die danach wieder
+     * auf 1 zurueckgesetzt wird. */
     GArea(CL_SKIRT);
     GrFillEllipse(curGs, cx - 12, cy - 12, cx + 13, cy + 13);
     GLine(CL_RING);
@@ -1392,6 +1885,11 @@ PaintKnob(const SynCtl *c)
 }
 
 /* Beschriftung rund um die Stufenregler (bleibt beim Drehen stehen) */
+/* Beschriftung um Lage- und Wellenform-Regler im Abstand 24 von der
+ * Mitte: bei der Lage die Texte LO, 32, 16, 8, 4, 2 aus StrRange,
+ * bei der Wellenform die Liniensymbole in der Reihenfolge der
+ * jeweiligen Abbildung (waveMap12 oder waveMap3). Andere Regler
+ * haben hier nichts. */
 static void
 PaintKnobScale(const SynCtl *c)
 {
@@ -1414,6 +1912,9 @@ PaintKnobScale(const SynCtl *c)
     }
 }
 
+/* Einen Wippschalter zeichnen: orange oder blau, hell wenn an.
+ * Die gedrueckte Haelfte der Wippe ist dunkel - oben bei aus,
+ * unten bei an. */
 static void
 PaintSwitch(const SynCtl *c)
 {
@@ -1432,6 +1933,8 @@ PaintSwitch(const SynCtl *c)
     GrDrawRect(curGs, cx - 11, cy - 7, cx + 11, cy + 7);
 }
 
+/* Bedienelement i aus ctl[] zeichnen: Schalterarten ab K_SWO als
+ * Wippe, alles andere als Drehregler. */
 static void
 PaintControl(word i)
 {
@@ -1440,6 +1943,10 @@ PaintControl(word i)
     else PaintKnob(c);
 }
 
+/* Beschriftung ueber dem Bedienelement i, falls es eine hat
+ * (lab ungleich NOLAB). Auf der Frontplatte steht sie 30 Punkte
+ * ueber der Mitte, bei den Schaltern neben der Tastatur nur 15,
+ * weil dort weniger Platz ist. */
 static void
 PaintLabel(word i)
 {
@@ -1452,6 +1959,11 @@ PaintLabel(word i)
     FieldCentered(@StrLabels, c->lab, c->x, c->y - (c->y > PANEL_H ? 15 : 30));
 }
 
+/* Waagerechte Trennlinie in der Klangformung mit dem n-ten Text
+ * aus StrDividers (Filterkurve bzw. Lautstaerkekurve) in der Mitte:
+ * erst die Linie, dann ein Platten-Rechteck hinter dem Text, damit
+ * die Linie dort unterbrochen wirkt, dann der Text. Die Zahlen
+ * sind die festen Koordinaten dieser Spalte (Mitte 494). */
 static void
 Divider(sword y, word n)
 {
@@ -1469,6 +1981,8 @@ Divider(sword y, word n)
     GrDrawText(curGs, 494 - (sword) (w / 2), y - 4, p, len);
 }
 
+/* Ist die Note gerade gedrueckt (in held[]) oder klingt sie durch
+ * Ton halten weiter? Bestimmt die Farbe der Taste beim Zeichnen. */
 static Boolean
 KeyIsDown(byte note)
 {
@@ -1478,14 +1992,25 @@ KeyIsDown(byte note)
     return FALSE;
 }
 
+/* Notennummer der ersten weissen Taste: Oktave 1 bis 5 ergibt
+ * 24, 36, 48, 60 oder 72. Alle Tastaturnoten sind BaseNote plus
+ * Halbtonabstand. */
 static byte
 BaseNote(void)
 {
     return (byte) (12 + 12 * sOctave);
 }
 
+/* Halbtonabstaende der weissen Tasten einer Oktave (c d e f g a h);
+ * die schwarzen liegen einen Halbton ueber der weissen davor,
+ * ausser nach e und h. */
 static const byte whiteSemi[7] = { 0, 2, 4, 5, 7, 9, 11 };
 
+/* Die drei Oktaven zeichnen: erst alle 22 weissen Tasten (gedrueckt
+ * dunkler) mit Fuge links, dann die schwarzen darueber, damit sie
+ * die weissen ueberdecken. Nach e und h (i modulo 7 gleich 2 bzw.
+ * 6) gibt es keine schwarze Taste. Zuletzt der Schattenstreifen
+ * unter dem Holzbalken. */
 static void
 PaintKeys(void)
 {
@@ -1513,6 +2038,11 @@ PaintKeys(void)
     GrFillRect(curGs, KX, KTOP, PANEL_X1, KTOP + 2);
 }
 
+/* Ein Rad zeichnen: 1 ist das Tonhoehenrad, 2 das Modulationsrad.
+ * Schlitz, Rad mit Rillen alle 4 Punkte und die helle Marke: beim
+ * Tonhoehenrad in der Mitte plus/minus sBend, beim Modulationsrad
+ * von unten (0) bis oben (100). Das ganze Rad wird neu gezeichnet,
+ * das ist der geaenderte Bereich. */
 static void
 PaintWheel(byte which)
 {
@@ -1536,6 +2066,9 @@ PaintWheel(byte which)
     GrFillRect(curGs, cx - 9, my - 2, cx + 10, my + 2);
 }
 
+/* Das ganze Bedienfeld in Normalkoordinaten zeichnen. secX sind
+ * die Mitten der vier Abschnittstitel. Gerufen von MSG_VIS_DRAW
+ * und RedrawFull; einzelne Aenderungen zeichnen nur ihr Stueck. */
 static void
 PaintPanel(void)
 {
@@ -1543,6 +2076,8 @@ PaintPanel(void)
     static const sword secX[4] = { 59, 202, 358, 517 };
 
     /* Holzwangen und Frontplatte */
+    /* Holz links und rechts ueber die ganze Hoehe, Frontplatte
+     * dazwischen bis PANEL_H, dazu die Kantenlinien. */
     GArea(CL_WOOD);
     GrFillRect(curGs, 0, 0, PANEL_X0, CANVAS_H);
     GrFillRect(curGs, PANEL_X1, 0, CANVAS_W, CANVAS_H);
@@ -1553,6 +2088,8 @@ PaintPanel(void)
     GrDrawLine(curGs, PANEL_X1, 0, PANEL_X1, CANVAS_H);
 
     /* Trennlinien und Abschnittstitel */
+    /* Senkrechte Linien zwischen den vier Abschnitten, Titel unten
+     * auf der Platte und die zwei Kurven-Trennlinien rechts. */
     GLine(CL_LINE);
     GrDrawLine(curGs, 112, 6, 112, PANEL_H - 6);
     GrDrawLine(curGs, 292, 6, 292, PANEL_H - 6);
@@ -1564,11 +2101,16 @@ PaintPanel(void)
     Divider(126, 1);
 
     /* Oszillator 1 hat keinen Frequenzregler */
+    /* An der Stelle, wo Oszillator 2 und 3 ihren Frequenzregler
+     * haben, stehen bei Oszillator 1 nur zwei Beschriftungen. */
     Font(8, TRUE);
     GText(CL_TEXT);
     FieldCentered(@StrLabels, 14, 200, ROW1 - 30);
     Font(10, TRUE);
     FieldCentered(@StrLabels, 10, 200, ROW1 - 6);
+    /* Alle Bedienelemente auf der Frontplatte mit Beschriftung,
+     * Skalenbeschriftung und Regler bzw. Schalter. Die beiden
+     * Schalter neben der Tastatur (y ueber PANEL_H) kommen spaeter. */
 
     for (i = 0; i < NCTL; i++) {
         if (ctl[i].y > PANEL_H) continue;
@@ -1578,6 +2120,9 @@ PaintPanel(void)
     }
 
     /* Holzbalken mit Schriftzug */
+    /* Holzbalken zwischen Platte und Tastatur mit dem Schriftzug
+     * links; strlen, weil StrBrand ein einzelner Text ohne Felder
+     * ist. */
     GArea(CL_WOOD);
     GrFillRect(curGs, PANEL_X0, PANEL_H, PANEL_X1, KTOP);
     GLine(CL_WOODE);
@@ -1587,6 +2132,9 @@ PaintPanel(void)
     GrDrawText(curGs, 14, PANEL_H + 1, STR(@StrBrand), strlen(STR(@StrBrand)));
 
     /* Raederfeld links */
+    /* Dunkles Feld links neben der Tastatur: die zwei Schalter
+     * Gleiten und Ausklang, die Rad-Beschriftungen und beide Raeder.
+     * Danach die Tastatur und der Holzstreifen darunter. */
     GArea(CL_KBLOCK);
     GrFillRect(curGs, PANEL_X0, KTOP, KX, CANVAS_H);
     for (i = 0; i < NCTL; i++) {
@@ -1607,6 +2155,14 @@ PaintPanel(void)
 }
 
 /* Direkt zeichnen (ausserhalb von MSG_VIS_DRAW) */
+/* BeginDirect holt einen eigenen GState fuer das Bedienfeld
+ * (MSG_VIS_VUP_CREATE_GSTATE fragt die Ansicht darueber), verschiebt
+ * ihn auf den gemerkten Ursprung und skaliert bei grosser Ansicht.
+ * Rueckgabe FALSE, wenn kein GState zu bekommen ist; dann wird
+ * nichts gezeichnet. Wer BeginDirect erfolgreich ruft, muss
+ * EndDirect rufen. So kann aus Maus- und Nachrichtenhandlern heraus
+ * sofort nur das geaenderte Stueck neu gezeichnet werden, statt auf
+ * ein MSG_VIS_DRAW zu warten. */
 static Boolean
 BeginDirect(void)
 {
@@ -1617,6 +2173,7 @@ BeginDirect(void)
     return TRUE;
 }
 
+/* GState aus BeginDirect wieder freigeben und curGs loeschen. */
 static void
 EndDirect(void)
 {
@@ -1624,6 +2181,10 @@ EndDirect(void)
     curGs = NullHandle;
 }
 
+/* Ganzes Bedienfeld sofort neu zeichnen (neuer Klang, Farben).
+ * RedrawControl, RedrawKeys und RedrawWheel machen dasselbe nur
+ * fuer einen Regler, die Tastatur oder ein Rad - das vermeidet
+ * Flackern und ist schnell genug fuer das Ziehen mit der Maus. */
 static void
 RedrawFull(void)
 {
@@ -1666,13 +2227,24 @@ RedrawWheel(byte which)
  *              Noten (UI-Thread)
  ***********************************************************************/
 
+/* Notenverwaltung im UI-Thread. held[] haelt alle gedrueckten
+ * Tasten; klingen soll immer nur die zuletzt gedrueckte. */
 /* Welche Note soll klingen? Zuletzt gedrueckte Taste gewinnt. */
+/* Entscheidet, welche Note klingen soll, und meldet Aenderungen
+ * als MSG_SP_NOTE an den Prozess (@send, also in dessen Warteschlange;
+ * der UI-Thread wartet nicht). Ohne gedrueckte Taste haelt Ton
+ * halten die letzte Note weiter, wenn sie schon klingt. Geschickt
+ * wird nur bei Wechsel, damit gebundenes Spiel die Huellkurven im
+ * Prozess nicht neu anschlaegt. Am Ende wird die Tastatur neu
+ * gezeichnet, damit die gedrueckte Taste stimmt. */
 static void
 UpdateNote(void)
 {
     byte    n = NO_NOTE;
     Boolean g = FALSE;
 
+    /* Zielnote bestimmen: letzte gedrueckte Taste, sonst bei Ton
+     * halten die gemerkte, sonst keine. */
     if (nHeld) {
         n = held[nHeld - 1];
         g = TRUE;
@@ -1681,6 +2253,9 @@ UpdateNote(void)
         n = lastNote;
         g = TRUE;
     }
+    /* An den Prozess melden, aber nur, wenn sich Note oder Zustand
+     * geaendert haben; sentNote/sentGate merken den gesendeten
+     * Stand. Loslassen wird einmal gemeldet, dann ist Ruhe. */
     if (g) {
         if (!sentGate || n != sentNote) {
             @send process::MSG_SP_NOTE(n, 1);
@@ -1694,6 +2269,10 @@ UpdateNote(void)
     RedrawKeys();
 }
 
+/* Taste n gedrueckt (Maus oder Computertastatur): in held[]
+ * aufnehmen, ans Ende stellen, damit sie als zuletzt gedrueckte
+ * klingt. War sie schon drin, wird sie erst herausgenommen. Bei
+ * acht gehaltenen Tasten faellt die aelteste heraus. */
 static void
 NoteDown(byte n)
 {
@@ -1714,6 +2293,10 @@ NoteDown(byte n)
     UpdateNote();
 }
 
+/* Taste n losgelassen: aus held[] entfernen und die Liste
+ * zusammenschieben; danach entscheidet UpdateNote, ob die vorige
+ * Taste wieder klingt oder der Ton ausklingt. Unbekannte Noten
+ * werden still ignoriert. */
 static void
 NoteUp(byte n)
 {
@@ -1729,6 +2312,9 @@ NoteUp(byte n)
     }
 }
 
+/* Alles loslassen: gehaltene Tasten, Mausnote und die fuer Ton
+ * halten gemerkte Note loeschen, dann UpdateNote - das meldet dem
+ * Prozess das Loslassen, weil auch lastNote weg ist. */
 static void
 AllNotesOff(void)
 {
@@ -1739,6 +2325,10 @@ AllNotesOff(void)
 }
 
 /* Taste unter dem Mauszeiger (Bedienfeld-Koordinaten) */
+/* Notennummer der Taste an x/y oder NO_NOTE ausserhalb der
+ * Tastatur. Im oberen Teil (Hoehe der schwarzen Tasten) werden
+ * zuerst die schwarzen Tasten geprueft, weil sie die weissen
+ * ueberdecken; sonst entscheidet die Spalte der weissen Taste. */
 static byte
 KeyAt(sword x, sword y)
 {
@@ -1765,6 +2355,12 @@ KeyAt(sword x, sword y)
 static const char kLow[] = "ysxdcvgbhnjm,l.\x9a-";
 static const char kHigh[] = "q2w3er5t6z7ui9o0p\x9f";
 
+/* Computertastatur-Zeichen in eine Note umsetzen: Grossbuchstaben
+ * werden klein, die Umlaut-Codes der GEOS-Zeichentabelle auf die
+ * Kleinschreibung gebracht. Die untere Reihe spielt ab BaseNote,
+ * die obere eine Oktave hoeher; der Platz im Text ist der Halbton-
+ * abstand, weil die Reihen chromatisch belegt sind. Alles andere
+ * ergibt NO_NOTE. */
 static byte
 CharToNote(byte ch)
 {
@@ -1782,6 +2378,9 @@ CharToNote(byte ch)
     return NO_NOTE;
 }
 
+/* Oktave 1 bis 5 setzen: vorher alle Toene aus, weil die gehaltenen
+ * Notennummern zur alten Oktave gehoeren, danach Tastatur neu
+ * zeichnen. Ausserhalb des Bereichs passiert nichts. */
 static void
 SetOctave(word o)
 {
@@ -1791,6 +2390,8 @@ SetOctave(word o)
     RedrawKeys();
 }
 
+/* Klang p (NPAR Parameter) als aktuelle Einstellung uebernehmen
+ * und das ganze Feld neu zeichnen. sPreset setzt der Aufrufer. */
 static void
 LoadSound(const byte *p)
 {
@@ -1798,6 +2399,9 @@ LoadSound(const byte *p)
     RedrawFull();
 }
 
+/* Aktuelle Einstellung in Speicher n sichern, die Klangliste auf
+ * diesen Speicher stellen (ohne Apply-Nachricht, FALSE) und ihn als
+ * aktuelle Auswahl merken, damit er beim Start wieder gewaehlt ist. */
 static void
 SaveSlot(word n)
 {
@@ -1810,12 +2414,20 @@ SaveSlot(word n)
  *              Bedienfeld
  ***********************************************************************/
 
+/* Das Bedienfeld meldet seine Wunschgroesse an die UI: gepackt als
+ * MAKE_SIZE_DWORD, normal oder gross je nach sBig. */
 @method SSynthClass, MSG_VIS_RECALC_SIZE
 {
     if (sBig) return MAKE_SIZE_DWORD(BIG_W, BIG_H);
     return MAKE_SIZE_DWORD(CANVAS_W, CANVAS_H);
 }
 
+/* Neuzeichnen durch die UI: gstate ist der von GEOS gestellte
+ * Grafikzustand mit dem ungueltigen Bereich als Clip. Ursprung aus
+ * den Objektgrenzen (pself) merken, Zustand sichern, auf den
+ * Ursprung verschieben und bei grosser Ansicht skalieren, dann
+ * alles in Normalkoordinaten zeichnen und den Zustand wieder
+ * herstellen, damit GEOS nichts von der Verschiebung merkt. */
 @method SSynthClass, MSG_VIS_DRAW
 {
     orgX = pself->VI_bounds.R_left;
@@ -1829,6 +2441,9 @@ SaveSlot(word n)
     curGs = NullHandle;
 }
 
+/* Klang aus der Liste gewaehlt: selection 20 bis 23 ist ein eigener
+ * Speicher, 0 bis 12 ein fertiger Klang aus presetTab. Andere Werte
+ * laden nichts, werden aber als Auswahl gemerkt. */
 @method SSynthClass, MSG_SYN_SET_PRESET
 {
     sPreset = selection;
@@ -1839,6 +2454,8 @@ SaveSlot(word n)
     }
 }
 
+/* Farben umgeschaltet: sRgb setzen und alles neu zeichnen, weil
+ * jede Farbe betroffen ist. */
 @method SSynthClass, MSG_SYN_SET_COLORS
 {
     sRgb = (selection == COL_RGB);
@@ -1846,6 +2463,12 @@ SaveSlot(word n)
 }
 
 /* Normal <-> Gross: Ansicht neu bemessen, Fenster an die neue Groesse anpassen */
+/* Groesse umgeschaltet: bei gleicher Groesse nichts tun. Sonst
+ * Toene aus, eine laufende Mausaktion sauber beenden (Maus
+ * freigeben), Ziehzustand und Tonhoehenrad zuruecksetzen und das
+ * eigentliche Umbauen als MSG_SYN_APPLY_SIZE in die Warteschlange
+ * stellen (forceQueue), damit es erst nach dem Schliessen des
+ * Menues laeuft. */
 @method SSynthClass, MSG_SYN_SET_SIZE
 {
     byte big = (selection == SZ_BIG);
@@ -1897,17 +2520,23 @@ SaveSlot(word n)
     @send SView::MSG_META_GRAB_FOCUS_EXCL();
 }
 
+/* Oktave aus dem Zahlenfeld: value ist ein WWFixed, die ganze Zahl
+ * steht in den oberen 16 Bit. */
 @method SSynthClass, MSG_SYN_SET_OCTAVE
 {
     SetOctave((word) (value >> 16));
 }
 
+/* Ton halten an oder aus (Bit 0). Beim Ausschalten sofort
+ * UpdateNote, damit ein gehaltener Ton loslaesst, wenn keine Taste
+ * mehr gedrueckt ist. */
 @method SSynthClass, MSG_SYN_SET_HOLD
 {
     sHold = (selectedBooleans & 1) != 0;
     if (!sHold) UpdateNote();
 }
 
+/* Menueeintraege Klang speichern: SaveSlot mit Speicher 0 bis 3. */
 @method SSynthClass, MSG_SYN_SAVE1
 {
     SaveSlot(0);
@@ -1928,6 +2557,11 @@ SaveSlot(word n)
     SaveSlot(3);
 }
 
+/* Alle Toene aus (Fokusverlust): gehaltene Tasten und Mausnote
+ * loeschen. sentGate bleibt nur bestehen, wenn Ton halten an ist -
+ * dann laesst UpdateNote den gehaltenen Ton weiterklingen, sonst
+ * meldet es das Loslassen an den Prozess. lastNote bleibt bewusst
+ * stehen. */
 @method SSynthClass, MSG_SYN_PANIC
 {
     sentGate = sentGate && sHold;   /* gehaltener Ton bleibt */
@@ -1936,6 +2570,15 @@ SaveSlot(word n)
     UpdateNote();
 }
 
+/* Tastaturzeichen vom Inhalt: character traegt das Zeichen (unteres
+ * Byte) und die Zeichensatzart (oberes Byte), flags sagt Loslassen
+ * und erster Druck (Wiederholungen haben kein CF_FIRST_PRESS und
+ * werden so nicht doppelt gespielt). Steuertasten: Pfeile wechseln
+ * die Oktave und stellen das Zahlenfeld nach, Esc schaltet Ton
+ * halten aus und alle Toene ab, F1 oeffnet die Hilfe am Kontext
+ * TOC. Spieltasten gehen an NoteDown/NoteUp. Was nicht verbraucht
+ * wird, geht beim Druecken als MSG_META_FUP_KBD_CHAR weiter die
+ * Kette hinauf, damit z. B. Menuebuchstaben funktionieren. */
 @method SSynthClass, MSG_SYN_KEY
 {
     byte    lo = (byte) character;
@@ -1944,6 +2587,8 @@ SaveSlot(word n)
     Boolean first = (flags & CF_FIRST_PRESS) != 0;
     byte    n;
 
+    /* Steuertasten wirken nur beim ersten Druecken, nicht beim
+     * Loslassen oder in der Wiederholung. */
     if (ctrl) {
         if (!rel && first) {
             switch (lo) {
@@ -1966,6 +2611,7 @@ SaveSlot(word n)
             }
         }
     } else {
+    /* Normale Zeichen: Note suchen, druecken oder loslassen. */
         n = CharToNote(lo);
         if (n != NO_NOTE) {
             if (rel) NoteUp(n);
@@ -1977,6 +2623,10 @@ SaveSlot(word n)
 }
 
 /* Bildschirmpunkte -> Bedienfeld-Koordinaten (grosse Ansicht: * 5/8) */
+/* Mauskoordinate aus der grossen Ansicht ins 616x352-Raster
+ * zurueckrechnen (mal 5/8, der Kehrwert von 1,6). Negative Werte
+ * werden betragsmaessig gerechnet, damit die Rundung symmetrisch
+ * bleibt. */
 static sword
 Unscale(sword v)
 {
@@ -1986,6 +2636,10 @@ Unscale(sword v)
 }
 
 /* Bedienelement unter dem Mauszeiger */
+/* Index des Bedienelements an x/y oder -1. Schalter werden als
+ * Rechteck getroffen (plus/minus 12 mal 9 um die Mitte), Regler
+ * als Kreis mit Radius 18. Das erste passende Element in ctl[]
+ * gewinnt. */
 static sword
 CtlAt(sword x, sword y)
 {
@@ -2004,6 +2658,12 @@ CtlAt(sword x, sword y)
     return -1;
 }
 
+/* Rad auf die Maushoehe y stellen, waehrend es gezogen wird
+ * (dragWheel sagt, welches). Tonhoehenrad: Mitte ist 0, oben +100,
+ * unten -100. Modulationsrad: unten 0, oben 100 in par[P_MODW].
+ * Unveraenderte Werte zeichnen nichts neu; sonst wird nur das Rad
+ * neu gezeichnet. Die Formeln sind die Umkehrung der Markenlage
+ * in PaintWheel. */
 static void
 SetWheel(sword y)
 {
@@ -2025,6 +2685,13 @@ SetWheel(sword y)
     RedrawWheel(dragWheel);
 }
 
+/* Maustaste auf dem Bedienfeld gedrueckt. Die Koordinaten kommen
+ * in Fensterpunkten und werden ins Bedienfeld-Raster umgerechnet;
+ * der Ursprung wird fuer das direkte Zeichnen gemerkt.
+ * MRF_PROCESSED heisst: Ereignis verbraucht. Die Ansicht bekommt
+ * den Tastaturfokus, damit danach die Computertastatur spielt.
+ * Reihenfolge der Treffer: Bedienelement, Tonhoehenrad,
+ * Modulationsrad, Tastatur. */
 @method SSynthClass, MSG_META_START_SELECT
 {
     sword x = Unscale((sword) xPosition - pself->VI_bounds.R_left);
@@ -2037,6 +2704,10 @@ SetWheel(sword y)
     retVal->flags = MRF_PROCESSED;
     @send SView::MSG_META_GRAB_FOCUS_EXCL();
 
+    /* Schalter kippen sofort und sind damit fertig (kein Ziehen,
+     * darum Rueckkehr vor mouseDown). Regler merken Start-Y und
+     * Startwert fuers Ziehen. Raeder springen gleich an die
+     * Maushoehe. Auf der Tastatur beginnt die Mausnote. */
     i = CtlAt(x, y);
     if (i >= 0) {
         if (ctl[i].kind >= K_SWO) {
@@ -2062,10 +2733,22 @@ SetWheel(sword y)
         mouseNote = n;
         NoteDown(n);
     }
+    /* Maus einfangen (MSG_VIS_GRAB_MOUSE): Bewegungen und das
+     * Loslassen kommen auch ausserhalb des Felds noch hier an. */
     mouseDown = TRUE;
     @call self::MSG_VIS_GRAB_MOUSE();
 }
 
+/* Maus bewegt sich. Ohne gedrueckte Taste auf dem Feld passiert
+ * nichts. Beim Regler zaehlt nur die Hoehenaenderung seit dem
+ * Druecken: nach oben mehr, nach unten weniger. Stufenregler
+ * brauchen 12 Punkte je Stufe, stetige 100 Punkte fuer den ganzen
+ * Bereich; mehr als 2 Punkte Bewegung zaehlen als Ziehen (sonst
+ * war es ein Klick). Der Wert wird auf 0 bis max begrenzt und nur
+ * bei Aenderung uebernommen und neu gezeichnet. Raeder folgen der
+ * Hoehe, auf der Tastatur gleitet die Note mit: alte Note los,
+ * neue an; ausserhalb der Tastatur klingt die letzte weiter, bis
+ * die Taste losgelassen wird oder eine neue Taste getroffen wird. */
 @method SSynthClass, MSG_META_PTR
 {
     sword x = Unscale(xPosition - pself->VI_bounds.R_left);
@@ -2104,6 +2787,12 @@ SetWheel(sword y)
     }
 }
 
+/* Maustaste losgelassen: Maus freigeben und die Aktion beenden.
+ * Ein Stufenregler ohne Ziehen schaltet eine Stufe weiter (nach der
+ * letzten wieder auf die erste). Das Tonhoehenrad federt auf 0
+ * zurueck, das Modulationsrad bleibt stehen. Die Mausnote wird
+ * losgelassen. Ein Loslassen ohne vorheriges Druecken hier wird
+ * ignoriert. */
 @method SSynthClass, MSG_META_END_SELECT
 {
     const SynCtl *c;
