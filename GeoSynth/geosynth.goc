@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   GeoSynthy 1.0 fuer FreeGEOS
+ *  PROJEKT:   GeoSynthy 1.1 fuer FreeGEOS
  *  DATEI:     geosynth.goc
  *
  *  Analoger Synthesizer im Stil der klassischen Kompakt-Synthesizer
@@ -29,7 +29,7 @@
  * 3. Gemeinsamer Zustand, dann die Klangerzeugung im Prozess-Thread
  *    (RenderChunk rechnet die Abtastwerte, Pump schiebt sie an die
  *    Soundkarte). Der eigentliche Klangablauf beginnt bei NoteEvent.
- * 4. Start/Ende und Einstellungen (GEOS.INI) im Prozess-Thread.
+ * 4. Start/Ende und Einstellungen (GEOS.INI, Klaenge in DAT_FILE) im Prozess-Thread.
  * 5. Bedienfeld im UI-Thread: Tabelle aller Regler (ctl), Zeichnen
  *    (PaintPanel und Helfer), Notenverwaltung und Maus/Tastatur.
  * UI- und Prozess-Thread teilen sich par[] und wenige Zustands-
@@ -40,6 +40,8 @@
 #include <string.h>
 #include <input.h>
 #include <initfile.h>
+#include <thread.h>
+#include <file.h>
 #include <sound.h>
 #include <geode.h>
 
@@ -59,11 +61,12 @@
  * GrApplyScale; 616x352 mal 1,6 ergibt gerundet 986x564. SZ_ und
  * COL_ und OUT_ sind die Kennungen der Auswahlmenues weiter unten,
  * HELP_FILE der Name der Hilfedatei, INI_CAT der Abschnitt in der
- * GEOS.INI, unter dem alle Einstellungen stehen. */
+ * GEOS.INI, unter dem die Auswahlwerte stehen. */
 #define SZ_NORMAL   0
 #define SZ_BIG      1
 #define HELP_FILE   "GeoSynthy Hilfe"
 #define INI_CAT     "GeoSynthy"
+#define DAT_FILE    "GEOSYNTH.DAT"          /* Klaenge, in USERDATA */
 
 #define COL_16      0
 #define COL_RGB     1
@@ -219,6 +222,9 @@
 #define CL_KEYLINE  26
 
 @include "sdata.goh"
+
+#define DAT_NO_INI                          /* die alten Eintraege liest ReadSound */
+@include "datei.goh"            /* ReadBlock, WriteBlock: Daten in DAT_FILE */
 
 /***********************************************************************
  *              Klassen
@@ -376,7 +382,7 @@
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenGlyphClass SAboutLine1 = { GI_visMoniker = "GeoSynthy"; }
-@object GenGlyphClass SAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass SAboutLine2 = { GI_visMoniker = "Version 1.1"; }
 @object GenGlyphClass SAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
 @object GenGlyphClass SAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass SAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
@@ -1274,30 +1280,13 @@ SoundExit(void)
  *              Prozess: Start, Ende, Einstellungen
  ***********************************************************************/
 
-/* Einstellungen stehen in der GEOS.INI im Abschnitt INI_CAT. Ein
- * ganzer Klang (38 Parameter) wird als Hex-Zeichenkette mit zwei
- * Zeichen je Parameter gespeichert, damit er in einen INI-Wert
- * passt. hexDig sind die Ziffern dafuer. */
-static const char hexDig[] = "0123456789abcdef";
+/* Die Auswahlwerte stehen in der GEOS.INI im Abschnitt INI_CAT, die
+ * Klaenge (je NPAR Parameter, ein Byte je Parameter) als Bloecke in
+ * DAT_FILE, siehe datei.goh. Bis Version 1.0 standen auch die Klaenge in
+ * der GEOS.INI, als Hex-Zeichenkette mit zwei Ziffern je Parameter. */
 
-/* Schreibt die NPAR Parameter ab p als Hex-Zeichenkette unter key
- * in die INI: hohes Halbbyte zuerst, am Ende die Null. */
-static void
-WriteHex(const char *key, const byte *p)
-{
-    char buf[2 * NPAR + 1];
-    word i;
-
-    for (i = 0; i < NPAR; i++) {
-        buf[2 * i] = hexDig[p[i] >> 4];
-        buf[2 * i + 1] = hexDig[p[i] & 15];
-    }
-    buf[2 * NPAR] = 0;
-    InitFileWriteString(INI_CAT, key, buf);
-}
-
-/* Wert einer Hex-Ziffer (nur kleine Buchstaben, wie WriteHex sie
- * schreibt); alles andere ergibt 0. */
+/* Wert einer Hex-Ziffer (nur kleine Buchstaben, so standen sie in der
+ * GEOS.INI); alles andere ergibt 0. */
 static word
 HexVal(char c)
 {
@@ -1306,10 +1295,10 @@ HexVal(char c)
     return 0;
 }
 
-/* Hoechstwerte je Regler (Werte aus der INI werden geprueft) */
+/* Hoechstwerte je Regler (gelesene Werte werden geprueft) */
 /* Groesster gueltiger Wert des Parameters i: Lage und Wellenform
  * bis 5, Feinstimmung bis 140, Schalter bis 1, alles andere bis
- * 100. Damit kann ein veraenderter INI-Wert keine Tabelle sprengen. */
+ * 100. Damit kann ein veraenderter Wert keine Tabelle sprengen. */
 static byte
 ParMax(word i)
 {
@@ -1327,33 +1316,37 @@ ParMax(word i)
     return 100;
 }
 
-/* Liest einen Klang aus der INI nach p. Rueckgabe FALSE, wenn der
- * Eintrag fehlt oder zu kurz ist; p bleibt dann unveraendert.
- * Jeder Wert wird auf ParMax begrenzt. */
+/* Liest den Klang key nach p. Rueckgabe FALSE, wenn es ihn nicht gibt;
+ * p bleibt dann unveraendert. Jeder Wert wird auf ParMax begrenzt. Steht
+ * er noch als Hex-Zeichenkette in der GEOS.INI, zieht er in die Datei um. */
 static Boolean
-ReadHex(const char *key, byte *p)
+ReadSound(const char *key, byte *p)
 {
-    char buf[2 * NPAR + 4];
-    word n = 0, i;
-    byte v;
+    char    buf[2 * NPAR + 4];
+    byte    v[NPAR];
+    word    n = 0, i;
+    Boolean old = FALSE;
 
-    if (InitFileReadStringBuffer(INI_CAT, key, buf, sizeof(buf), &n)) return FALSE;
-    if (n < 2 * NPAR) return FALSE;
-    for (i = 0; i < NPAR; i++) {
-        v = (byte) ((HexVal(buf[2 * i]) << 4) | HexVal(buf[2 * i + 1]));
-        if (v > ParMax(i)) v = ParMax(i);
-        p[i] = v;
+    if (!DatRead(key, v, NPAR)) {
+        if (InitFileReadStringBuffer(INI_CAT, key, buf, sizeof(buf), &n)) return FALSE;
+        if (n < 2 * NPAR) return FALSE;
+        for (i = 0; i < NPAR; i++) {
+            v[i] = (byte) ((HexVal(buf[2 * i]) << 4) | HexVal(buf[2 * i + 1]));
+        }
+        old = TRUE;
     }
+    for (i = 0; i < NPAR; i++) p[i] = (v[i] > ParMax(i)) ? ParMax(i) : v[i];
+    if (old && WriteBlock(key, p, NPAR)) InitFileDeleteEntry(INI_CAT, key);
     return TRUE;
 }
 
-/* INI-Schluessel der vier Klangspeicher. */
+/* Namen der vier Klangspeicher in DAT_FILE. */
 static const char * const slotKey[NSLOT] = { "Speicher1", "Speicher2", "Speicher3", "Speicher4" };
 
 /* Liest alle Einstellungen beim Start in den gemeinsamen Zustand.
  * Ausgangspunkt ist immer der Grundklang (presetTab[0]): erst
  * damit fuellen, dann gespeicherte Werte darueberlegen, so ist
- * auch bei fehlender INI alles gueltig. Zahlenwerte werden nur
+ * auch ohne Datei alles gueltig. Zahlenwerte werden nur
  * uebernommen, wenn das Lesen klappt (Rueckgabe 0) und der Wert im
  * erlaubten Bereich liegt. Die Farben liest die Startmethode
  * selbst, weil sie dafuer noch die Anzeige pruefen muss. */
@@ -1364,9 +1357,9 @@ ReadSettings(void)
 
     memcpy(par, presetTab[0], NPAR);
     for (i = 0; i < NSLOT; i++) {
-        if (!ReadHex(slotKey[i], slot[i])) memcpy(slot[i], presetTab[0], NPAR);
+        if (!ReadSound(slotKey[i], slot[i])) memcpy(slot[i], presetTab[0], NPAR);
     }
-    ReadHex("Klang", par);
+    ReadSound("Klang", par);
     if (!InitFileReadInteger(INI_CAT, "Auswahl", &w) &&
         (w < NPRESET || (w >= SLOT_ID && w < SLOT_ID + NSLOT))) sPreset = w;
     if (!InitFileReadInteger(INI_CAT, "Oktave", &w) && w >= 1 && w <= 5) sOctave = (byte) w;
@@ -1375,16 +1368,16 @@ ReadSettings(void)
     if (!InitFileReadInteger(INI_CAT, "Groesse", &w)) sBig = (w == SZ_BIG);
 }
 
-/* Schreibt Klang, Speicher und alle Auswahlwerte in die INI und
- * uebernimmt sie mit InitFileCommit endgueltig. Gerufen beim
+/* Schreibt Klang und Speicher in die Datei, alle Auswahlwerte in die
+ * GEOS.INI und uebernimmt sie mit InitFileCommit endgueltig. Gerufen beim
  * Schliessen der Anwendung. */
 static void
 WriteSettings(void)
 {
     word i;
 
-    WriteHex("Klang", par);
-    for (i = 0; i < NSLOT; i++) WriteHex(slotKey[i], slot[i]);
+    WriteBlock("Klang", par, NPAR);
+    for (i = 0; i < NSLOT; i++) WriteBlock(slotKey[i], slot[i], NPAR);
     InitFileWriteInteger(INI_CAT, "Auswahl", sPreset);
     InitFileWriteInteger(INI_CAT, "Oktave", sOctave);
     InitFileWriteInteger(INI_CAT, "Echo", sEcho);

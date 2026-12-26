@@ -52,7 +52,7 @@ Pfeil links/rechts = Oktave, Esc = alle Töne aus, F1 = Hilfe.
 oder Groß, 16 Farben oder Echtfarben.
 
 Alle Reglerstellungen, die Speicher, Oktave und Echo stehen beim nächsten
-Start wieder da (GEOS.INI, Abschnitt `[GeoSynthy]`).
+Start wieder da (Klänge in `USERDATA\GEOSYNTH.DAT`, alles andere in `GEOS.INI` unter `[GeoSynthy]`).
 
 ## Klänge
 
@@ -113,5 +113,11 @@ Maus und malt das Bedienfeld als PNG (`test/out`, dort auch die WAVs):
 cd test
 python3 mkharness.py && gcc -o harness main.c -lm && mkdir -p out && ./harness && python3 render.py
 ```
+
+## Änderungen
+
+- 1.1: Der letzte Klang und die vier Klangspeicher stehen nicht mehr in der `GEOS.INI`, sondern in `USERDATA\GEOSYNTH.DAT`. Die
+  `GEOS.INI` darf höchstens 25 000 Bytes groß werden, sonst startet FreeGEOS nicht.
+  Alte Einträge ziehen beim ersten Start von selbst um.
 
 2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0

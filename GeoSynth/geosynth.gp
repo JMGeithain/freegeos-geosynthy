@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   GeoSynthy 1.0 fuer FreeGEOS
+#  PROJEKT:   GeoSynthy 1.1 fuer FreeGEOS
 #  DATEI:     geosynth.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################
@@ -33,6 +33,7 @@ resource ICONRESOURCE ui-object
 resource StringsUI    lmem read-only shared
 resource DrawCode     code read-only shared
 resource SynthCode    code read-only shared
+resource DatCode      code read-only shared
 
 export SContentClass
 export SSynthClass

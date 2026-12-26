@@ -6,6 +6,7 @@ s = open(os.path.join(here, '..', 'GeoSynth', 'geosynth.goc'), encoding='latin-1
 
 chunks = re.findall(r'@chunk char (\w+)\[\]\s*=\s*((?:"[^"]*"\s*)+);', s)
 s = re.sub(r'^@include <[^>]*>\n', '', s, flags=re.M)
+s = re.sub(r'^@include "datei.goh".*\n', '', s, flags=re.M)     # Attrappe in mock.h
 s = re.sub(r'^#include <[^>]*>\n', '', s, flags=re.M)
 s = s.replace('@include "sdata.goh"', '#include "../GeoSynth/sdata.goh"')
 s = re.sub(r'^@class .*?^@endc;\n', '', s, flags=re.M | re.S)

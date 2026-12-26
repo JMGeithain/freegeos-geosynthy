@@ -1,4 +1,4 @@
-GEOSYNTHY 1.0 FšR FREEGEOS
+GEOSYNTHY 1.1 FšR FREEGEOS
 ==========================
 
 Analoger Synthesizer im Stil der Kompakt-Synthesizer der Siebziger:
@@ -45,6 +45,6 @@ HILFE
 
 KENNUNG
   Token SYNT, Hersteller-ID 16506
-  Einstellungen in GEOS.INI, Abschnitt [GeoSynthy]
+  Kl„nge in USERDATA\GEOSYNTH.DAT, sonst GEOS.INI, Abschnitt [GeoSynthy]
 
 2026 (c) Johannes M”ller, Syhra - Apache-Lizenz 2.0

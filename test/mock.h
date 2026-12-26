@@ -104,6 +104,10 @@ static inline void InitFileWriteInteger(const char *c, const char *k, word v) {}
 static inline void InitFileCommit(void) {}
 static inline Boolean InitFileReadStringBuffer(const char *c, const char *k, char *b, word fl, word *n) { return TRUE; }
 static inline void InitFileWriteString(const char *c, const char *k, const char *v) { fprintf(stderr, "INI %s=%s\n", k, v); }
+static inline void InitFileDeleteEntry(const char *c, const char *k) {}
+/* Ersatz fuer datei.goh */
+static inline Boolean DatRead(const char *n, void *d, word size) { return FALSE; }
+static inline Boolean WriteBlock(const char *n, const void *d, word size) { fprintf(stderr, "DAT %s: %d Bytes\n", n, size); return TRUE; }
 static inline void GrDrawRect(GStateHandle g, sword l, sword t, sword r, sword b) { fprintf(LOG, "DRECT %d %d %d %d\n", l, t, r, b); }
 static inline word SoundAllocMusicNote(InstrumentPatch ip, word t, word f, word v, int dt, word d, MemHandle *mh) { *mh = 1; return 0; }
 static inline word SoundReallocMusicNote(MemHandle mh, word f, word v, int dt, word d, InstrumentPatch ip, word t) { return 0; }

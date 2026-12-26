@@ -1,0 +1,214 @@
+/***********************************************************************
+ *
+ *  DATEI:     datei.goh  -  Spielstaende und Aehnliches in einer eigenen
+ *             Datei statt in der GEOS.INI
+ *
+ *  Warum: Der Lader von GEOS nimmt hoechstens 25000 Bytes GEOS.INI an,
+ *  sonst startet er nicht mehr. Dorthin gehoeren darum nur kurze
+ *  Einstellungen (InitFileWriteInteger). Alles Groessere steht in
+ *  USERDATA\DAT_FILE.
+ *
+ *  Diese Datei ist in allen Programmen gleich. Das Programm legt vorher fest:
+ *      INI_CAT     sein Abschnitt in der GEOS.INI
+ *      DAT_FILE    Name der Datei, z. B. "SKAT.DAT"
+ *  und benutzt dann:
+ *      WriteBlock(name, daten, groesse)    einen Datenblock sichern
+ *      ReadBlock(name, daten, groesse)     ... und wieder lesen
+ *
+ *  Aufbau der Datei: DAT_MAGIC, dann beliebig viele Bloecke, jeder mit einem
+ *  Kopf (DatHead) und den Daten dahinter.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DatCode")     /* steht auch in der .gp-Datei */
+
+#define DAT_MAGIC   "JMD1"      /* die ersten vier Bytes der Datei */
+#define DAT_NAME    12          /* laengster Name eines Blocks + 1 */
+#define DAT_MAX     30000U      /* groesser wird keine Datei */
+#define DAT_TRIES   10          /* so oft warten, wenn sie gerade offen ist */
+
+/* Kopf eines Blocks */
+typedef struct {
+    char name[DAT_NAME];        /* mit Nullen aufgefuellt */
+    word size;                  /* so viele Bytes folgen */
+} DatHead;
+
+/* Datei oeffnen, write: zum Aendern, dann wird sie notfalls angelegt.
+ * RUECKGABE: 0 = gibt es nicht oder geht nicht */
+static FileHandle
+DatOpen(Boolean write)
+{
+    FileHandle fh = NullHandle;
+    word       i;
+
+    FilePushDir();
+    FileSetStandardPath(SP_USER_DATA);
+    for (i = 0; !fh && i < DAT_TRIES; i++) {
+        if (write) {
+            fh = FileCreate(DAT_FILE, FILE_CREATE_NO_TRUNCATE | FCF_NATIVE |
+                                      FILE_ACCESS_RW | FILE_DENY_RW, 0);
+        } else {
+            fh = FileOpen(DAT_FILE, FILE_ACCESS_R | FILE_DENY_W);
+        }
+        /* Der andere Thread des Programms ist gerade dran: kurz warten */
+        if (!fh) {
+            if (ThreadGetError() != ERROR_SHARING_VIOLATION &&
+                ThreadGetError() != ERROR_ACCESS_DENIED) break;
+            TimerSleep(3);
+        }
+    }
+    FilePopDir();
+    return fh;
+}
+
+/***********************************************************************
+ *              DatLoad
+ ***********************************************************************
+ * ZWECK:       Die ganze Datei in den Speicher holen.
+ * PARAMETER:   fh      offene Datei
+ *              more    so viele Bytes Platz dahinter
+ *              len     bekommt ihre Laenge, 0 = leer oder unbrauchbar
+ * RUECKGABE:   Speicherblock, 0 = kein Speicher
+ ***********************************************************************/
+static MemHandle
+DatLoad(FileHandle fh, word more, word *len)
+{
+    dword     size = FileSize(fh);
+    word      n = (size > DAT_MAX) ? 0 : (word) size;
+    MemHandle mem = MemAlloc(n + more + 1, HF_SWAPABLE, 0);
+    byte     *p;
+
+    *len = 0;
+    if (!mem) return NullHandle;
+    if (n >= 4) {
+        p = (byte *) MemLock(mem);
+        FilePos(fh, 0, FILE_POS_START);
+        if (FileRead(fh, p, n, FALSE) == n && !memcmp(p, DAT_MAGIC, 4)) *len = n;
+        MemUnlock(mem);
+    }
+    return mem;
+}
+
+/* Block name in der geladenen Datei suchen. RUECKGABE: Lage seines Kopfes;
+ * len = gibt es nicht. Was hinten nicht mehr passt, wird abgeschnitten. */
+static word
+DatFind(const byte *p, word *len, const char *name)
+{
+    const DatHead *h;
+    word pos = 4;
+
+    while (pos < *len) {
+        h = (const DatHead *) (p + pos);
+        if (*len - pos < sizeof(DatHead) || *len - pos - sizeof(DatHead) < h->size) {
+            *len = pos;                 /* beschaedigt */
+            break;
+        }
+        if (!strncmp(h->name, name, DAT_NAME)) return pos;
+        pos += sizeof(DatHead) + h->size;
+    }
+    return *len;
+}
+
+/***********************************************************************
+ *              WriteBlock
+ ***********************************************************************
+ * ZWECK:       Einen Datenblock in USERDATA\DAT_FILE sichern. Gibt es
+ *              dort schon einen mit diesem Namen, wird er ersetzt.
+ * RUECKGABE:   TRUE = hat geklappt
+ ***********************************************************************/
+static Boolean
+WriteBlock(const char *name, const void *data, word size)
+{
+    FileHandle fh = DatOpen(TRUE);
+    MemHandle  mem;
+    DatHead   *h;
+    byte      *p;
+    word       len, pos, old;
+    Boolean    ok = FALSE;
+
+    if (!fh) return FALSE;
+    mem = DatLoad(fh, 4 + sizeof(DatHead) + size, &len);
+    if (mem) {
+        p = (byte *) MemLock(mem);
+        if (!len) {                     /* neue Datei */
+            memcpy(p, DAT_MAGIC, 4);
+            len = 4;
+        }
+        pos = DatFind(p, &len, name);
+        if (pos < len) {                /* alten Block herausnehmen */
+            old = sizeof(DatHead) + ((DatHead *) (p + pos))->size;
+            memmove(p + pos, p + pos + old, len - pos - old);
+            len -= old;
+        }
+        h = (DatHead *) (p + len);      /* neuen hinten anhaengen */
+        memset(h, 0, sizeof(DatHead));
+        strncpy(h->name, name, DAT_NAME - 1);
+        h->size = size;
+        memcpy(h + 1, data, size);
+        len += sizeof(DatHead) + size;
+
+        FilePos(fh, 0, FILE_POS_START);
+        ok = (FileWrite(fh, p, len, FALSE) == len);
+        if (ok) FileTruncate(fh, len, FALSE);
+        MemFree(mem);
+    }
+    FileClose(fh, FALSE);
+    return ok;
+}
+
+/* Datenblock aus der Datei lesen. RUECKGABE: TRUE = da und genau so gross */
+static Boolean
+DatRead(const char *name, void *data, word size)
+{
+    FileHandle fh = DatOpen(FALSE);
+    MemHandle  mem;
+    byte      *p;
+    word       len, pos;
+    Boolean    ok = FALSE;
+
+    if (!fh) return FALSE;
+    mem = DatLoad(fh, 0, &len);
+    if (mem) {
+        p = (byte *) MemLock(mem);
+        pos = len ? DatFind(p, &len, name) : 0;
+        if (pos < len && ((DatHead *) (p + pos))->size == size) {
+            memcpy(data, p + pos + sizeof(DatHead), size);
+            ok = TRUE;
+        }
+        MemFree(mem);
+    }
+    FileClose(fh, FALSE);
+    return ok;
+}
+
+#ifndef DAT_NO_INI
+/***********************************************************************
+ *              ReadBlock
+ ***********************************************************************
+ * ZWECK:       Einen Datenblock lesen. Fruehere Fassungen des Programms
+ *              hatten ihn in der GEOS.INI; von dort zieht er hier einmal
+ *              in die Datei um, und die GEOS.INI wird wieder kleiner.
+ * RUECKGABE:   TRUE = da und genau so gross
+ ***********************************************************************/
+static Boolean
+ReadBlock(const char *name, void *data, word size)
+{
+    word    got = 0;
+    Boolean ok;
+
+    if (DatRead(name, data, size)) return TRUE;
+    /* InitFileReadDataBuffer gibt FALSE zurueck, wenn der Eintrag da ist */
+    if (InitFileReadDataBuffer(INI_CAT, name, data, size, &got)) return FALSE;
+    ok = (got == size);
+    if (!ok || WriteBlock(name, data, size)) {
+        InitFileDeleteEntry(INI_CAT, name);
+        InitFileCommit();
+    }
+    return ok;
+}
+#endif
+
+#pragma code_seg()
