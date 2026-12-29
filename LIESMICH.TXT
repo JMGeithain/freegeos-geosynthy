@@ -1,5 +1,7 @@
-GEOSYNTHY 1.1 FöR FREEGEOS
+GEOSYNTHY 1.1.4 FöR FREEGEOS
 ==========================
+Neu in 1.1.4: Ansicht-Menue ohne "Fenster normal/gross";
+Fenstergroesse frei ziehen oder maximieren (wie 1.1.3).
 
 Analoger Synthesizer im Stil der Kompakt-Synthesizer der Siebziger:
 drei Oszillatoren, Rauschen, Mischer, Tiefpassfilter mit Resonanz,
@@ -7,9 +9,11 @@ Filter- und LautstÑrkekurve, Gleiten, Tonhîhen- und Modulationsrad,
 Echo. Tastatur mit drei Oktaven, spielbar mit Maus und Computertastatur.
 
 INSTALLATION
-  geosynth.geo (oder geosynthec.geo, die FehlerprÅf-Version) in den
-  Ordner WORLD der FreeGEOS-Installation kopieren, FreeGEOS starten und
-  im GeoManager "GeoSynthy" îffnen.
+  fertig\geosynth.geo (oder fertig\geosynthec.geo, die FehlerprÅf-
+  Version) in den Ordner WORLD der FreeGEOS-Installation kopieren,
+  fertig\GSYNTH.000 in den Ordner USERDATA\HELP, FreeGEOS starten und
+  im GeoManager "GeoSynthy" îffnen. Nur eine der beiden .geo-Fassungen
+  in WORLD legen (gleiche Kennung SYNT).
   FÅr den echten Klang: Soundkarte mit Sample-Wiedergabe (DOSBox: Sound
   Blaster 16) und genug Rechenzeit (DOSBox cycles=max).
 
@@ -36,15 +40,17 @@ BEDIENLEISTE
 MENöS
   Klang     Klang speichern in Speicher 1 bis 4; Soundkarte oder
             FM-Synthesizer / PC-Lautsprecher
-  Ansicht   Normale Grî·e (640x480) / Gro· (1024x768);
-            16 Farben / Echtfarben
+  Ansicht   16 Farben / Echtfarben (Fenstergroesse frei
+            ziehen oder maximieren)
 
 HILFE
-  Die Hilfedatei hei·t "GeoSynthy Hilfe" (USERDATA\HELP), Kontext TOC.
+  Die Hilfedatei GSYNTH.000 ("GeoSynthy Hilfe") gehîrt nach
+  USERDATA\HELP, Kontext TOC.
   Vorschlag: HILFE\HILFE-VORSCHLAG.TXT
 
 KENNUNG
   Token SYNT, Hersteller-ID 16506
   KlÑnge in USERDATA\GEOSYNTH.DAT, sonst GEOS.INI, Abschnitt [GeoSynthy]
 
+Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
 2026 (c) Johannes Mîller, Syhra - Apache-Lizenz 2.0
