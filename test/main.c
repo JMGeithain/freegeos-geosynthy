@@ -128,7 +128,7 @@ static void mouse(int what, int x, int y)
     else SSynthClass_MSG_META_END_SELECT(x, y, 0, &r);
 }
 
-static const char *pname[NPRESET] = {
+static const char *pname[PRESET_COUNT] = {
     "00-grundklang", "01-fetter-bass", "02-funk-bass", "03-solo", "04-vibrato-solo",
     "05-blaeser", "06-floete", "07-glocke", "08-wind", "09-sirene", "10-raumschiff",
     "11-flaeche", "12-zwitscher-bass"
@@ -146,7 +146,7 @@ int main(void)
 
     /* ---- Tonhoehe: A4 (Note 69), Grundklang, 8' ---- */
     load(0);
-    par[P_CUT] = 100;                           /* Filter offen, sonst sind nur Obertoene leise */
+    synthParams[PARAM_FILTER_CUTOFF] = 100;                           /* Filter offen, sonst sind nur Obertoene leise */
     capN = 0;
     note(69, 1);
     run(120);
@@ -155,8 +155,8 @@ int main(void)
     printf("A4 Saege 8': %.2f Hz (Soll 440)\n", f);
     CHECK(fabs(f - 440) < 2, "A4 %.2f", f);
     /* Zeit: nach 2 s liegen 2 s + Vorlauf vor */
-    printf("nach 120 Ticks: %ld Abtastwerte (Soll %d .. %d)\n", capN, 22050 + 735 / 4, 22050 + LOOKAHEAD + SYN_CHUNK + 184);
-    CHECK(capN >= 22050 + LOOKAHEAD - 184 && capN <= 22050 + LOOKAHEAD + SYN_CHUNK + 184, "Vorlauf %ld", capN);
+    printf("nach 120 Ticks: %ld Abtastwerte (Soll %d .. %d)\n", capN, 22050 + 735 / 4, 22050 + LOOKAHEAD_SAMPLES + OUTPUT_CHUNK_SAMPLES + 184);
+    CHECK(capN >= 22050 + LOOKAHEAD_SAMPLES - 184 && capN <= 22050 + LOOKAHEAD_SAMPLES + OUTPUT_CHUNK_SAMPLES + 184, "Vorlauf %ld", capN);
     note(69, 0);
     run(60);
     b = capN;
@@ -164,7 +164,7 @@ int main(void)
     CHECK(capN == b, "nach dem Ausklang darf nichts mehr kommen (%ld/%ld)", capN, b);
     CHECK(abs(capBuf[b - 1] - 128) <= 1 && rms(b - 40, b) < 1.0, "Stille am Ende (%d, %.2f)", capBuf[b - 1], rms(b - 40, b));
     run(200);
-    CHECK(!dacOn, "Stream nach 3 s Pause aus");
+    CHECK(!sampleStreamOn, "Stream nach 3 s Pause aus");
 
     /* ---- weitere Tonhoehen und Lagen ---- */
     {
@@ -174,9 +174,9 @@ int main(void)
         };
         for (i = 0; i < 6; i++) {
             load(0);
-            par[P_CUT] = 100;
-            par[P_R1] = t[i].r;
-            par[P_W1] = t[i].w;
+            synthParams[PARAM_FILTER_CUTOFF] = 100;
+            synthParams[PARAM_OSC1_RANGE] = t[i].r;
+            synthParams[PARAM_OSC1_WAVEFORM] = t[i].w;
             capN = 0;
             note(t[i].n, 1);
             run(90);
@@ -197,10 +197,10 @@ int main(void)
 
     /* ---- Gleiten (Solo): 60 -> 72 gebunden ---- */
     load(3);
-    par[P_CUT] = 100;
-    par[P_GLIDE] = 70;                          /* ca. 0,4 s */
-    par[P_EMPH] = 0;
-    par[P_V2] = 0; par[P_V3] = 0;
+    synthParams[PARAM_FILTER_CUTOFF] = 100;
+    synthParams[PARAM_GLIDE_TIME] = 70;                          /* ca. 0,4 s */
+    synthParams[PARAM_FILTER_RESONANCE] = 0;
+    synthParams[PARAM_OSC2_LEVEL] = 0; synthParams[PARAM_OSC3_LEVEL] = 0;
     capN = 0;
     note(60, 1);
     run(60);
@@ -220,7 +220,7 @@ int main(void)
     run(400);
 
     /* ---- alle Klaenge: kleine Melodie, Pegel, Uebersteuerung ---- */
-    for (p = 0; p < NPRESET; p++) {
+    for (p = 0; p < PRESET_COUNT; p++) {
         static const byte mel[] = { 48, 52, 55, 60, 55, 52, 48 };
         double r;
         load(p);
@@ -242,7 +242,7 @@ int main(void)
 
     /* ---- Resonanz bis zum Anschlag: bleibt stabil ---- */
     load(0);
-    par[P_EMPH] = 100; par[P_CUT] = 50; par[P_AMT] = 100; par[P_V1] = 100;
+    synthParams[PARAM_FILTER_RESONANCE] = 100; synthParams[PARAM_FILTER_CUTOFF] = 50; synthParams[PARAM_FILTER_CONTOUR] = 100; synthParams[PARAM_OSC1_LEVEL] = 100;
     capN = 0;
     note(36, 1);
     run(120);
@@ -273,14 +273,14 @@ int main(void)
     key('e', CF_FIRST_PRESS);
     CHECK(sentNote == 52, "E = e' (52), %d", sentNote);
     key('e', CF_REPEAT_PRESS);
-    CHECK(nHeld == 2, "Wiederholung zaehlt nicht");
+    CHECK(heldNoteCount == 2, "Wiederholung zaehlt nicht");
     key('E', CF_RELEASE);
     CHECK(sentNote == 36 && sentGate, "zurueck zu C");
     key(0x9a, CF_FIRST_PRESS);
     CHECK(sentNote == 51, "oe = dis' (51), %d", sentNote);
     key(0x9a, CF_RELEASE);
     key('Y', CF_RELEASE);
-    CHECK(!sentGate && nHeld == 0, "alle los");
+    CHECK(!sentGate && heldNoteCount == 0, "alle los");
     SSynthClass_MSG_SYN_SET_HOLD(1);
     key('x', CF_FIRST_PRESS);
     key('x', CF_RELEASE);
@@ -289,7 +289,7 @@ int main(void)
     SSynthClass_MSG_SYN_SET_HOLD(0);
     CHECK(!sentGate, "Halten aus");
     key(VC_RIGHT | (CS_CONTROL << 8), CF_FIRST_PRESS);
-    CHECK(sOctave == 3, "Oktave hoch");
+    CHECK(selectedOctave == 3, "Oktave hoch");
     key('y', CF_FIRST_PRESS);
     CHECK(sentNote == 48, "Y nach Oktave hoch = 48");
     key('y', CF_RELEASE);
@@ -300,63 +300,44 @@ int main(void)
     mouse(0, 448, 44);                          /* Filterfrequenz greifen */
     mouse(1, 448, 24);
     mouse(2, 448, 24);
-    CHECK(par[P_CUT] == 80, "Regler gezogen: %d", par[P_CUT]);
+    CHECK(synthParams[PARAM_FILTER_CUTOFF] == 80, "Regler gezogen: %d", synthParams[PARAM_FILTER_CUTOFF]);
     mouse(0, 200, 102);                         /* Osz. 2 Frequenz: 0..140 */
     mouse(1, 200, 82);
     mouse(2, 200, 82);
-    CHECK(par[P_F2] == 98, "Frequenzregler: %d", par[P_F2]);
+    CHECK(synthParams[PARAM_OSC2_DETUNE] == 98, "Frequenzregler: %d", synthParams[PARAM_OSC2_DETUNE]);
     mouse(0, 142, 44); mouse(2, 142, 44);       /* Lage: Klick = naechste Stufe */
-    CHECK(par[P_R1] == 4, "Lage weiter: %d", par[P_R1]);
+    CHECK(synthParams[PARAM_OSC1_RANGE] == 4, "Lage weiter: %d", synthParams[PARAM_OSC1_RANGE]);
     mouse(0, 260, 44); mouse(1, 260, 20); mouse(2, 260, 20);
-    CHECK(par[P_W1] == 4, "Wellenform gezogen: %d", par[P_W1]);
+    CHECK(synthParams[PARAM_OSC1_WAVEFORM] == 4, "Wellenform gezogen: %d", synthParams[PARAM_OSC1_WAVEFORM]);
     mouse(0, 354, 102); mouse(2, 354, 102);     /* Schalter Osz. 2 */
-    CHECK(par[P_S2] == 1, "Schalter");
-    mouse(0, WHEEL_PX, WHEEL_Y + 10);
-    CHECK(sBend > 50, "Tonhoehenrad %d", sBend);
-    mouse(2, WHEEL_PX, WHEEL_Y + 10);
-    CHECK(sBend == 0, "Rad federt zurueck");
-    mouse(0, WHEEL_MX, WHEEL_Y + 40);
-    mouse(2, WHEEL_MX, WHEEL_Y + 40);
-    CHECK(par[P_MODW] > 30 && par[P_MODW] < 60, "Modulationsrad %d", par[P_MODW]);
-    mouse(0, KX + 3, 340);
+    CHECK(synthParams[PARAM_OSC2_ON] == 1, "Schalter");
+    mouse(0, PITCH_WHEEL_X, WHEEL_Y + 10);
+    CHECK(pitchBendValue > 50, "Tonhoehenrad %d", pitchBendValue);
+    mouse(2, PITCH_WHEEL_X, WHEEL_Y + 10);
+    CHECK(pitchBendValue == 0, "Rad federt zurueck");
+    mouse(0, MOD_WHEEL_X, WHEEL_Y + 40);
+    mouse(2, MOD_WHEEL_X, WHEEL_Y + 40);
+    CHECK(synthParams[PARAM_MOD_WHEEL] > 30 && synthParams[PARAM_MOD_WHEEL] < 60, "Modulationsrad %d", synthParams[PARAM_MOD_WHEEL]);
+    mouse(0, KEYBOARD_LEFT + 3, 340);
     CHECK(sentGate && sentNote == 36, "Mausklick tiefe C-Taste");
-    mouse(1, KX + KW + 4, 340);
+    mouse(1, KEYBOARD_LEFT + WHITE_KEY_WIDTH + 4, 340);
     CHECK(sentNote == 38, "gleiten auf D");
-    mouse(1, KX + KW, KTOP + 20);
+    mouse(1, KEYBOARD_LEFT + WHITE_KEY_WIDTH, KEYBOARD_TOP + 20);
     CHECK(sentNote == 37, "schwarze Taste Cis, %d", sentNote);
     snap("taste");
-    mouse(2, KX + KW, KTOP + 20);
+    mouse(2, KEYBOARD_LEFT + WHITE_KEY_WIDTH, KEYBOARD_TOP + 20);
     CHECK(!sentGate, "Maus los");
 
     /* ---- Bilder ---- */
     load(0);
-    par[P_MODW] = 0;
-    sRgb = 1;
+    synthParams[PARAM_MOD_WHEEL] = 0;
+    useRgbColors = 1;
     snap("grundklang");
     load(3);
     snap("solo");
-    sRgb = 0;
+    useRgbColors = 0;
     snap("solo-16farben");
-    sRgb = 1;
-
-    /* ---- grosse Ansicht ---- */
-    SSynthClass_MSG_SYN_SET_SIZE(SZ_BIG);
-    CHECK(sBig && SSynthClass_MSG_VIS_RECALC_SIZE() == MAKE_SIZE_DWORD(BIG_W, BIG_H), "gross");
-    load(0);
-    mouse(0, 448 * 8 / 5, 44 * 8 / 5);          /* Filterfrequenz in der grossen Ansicht */
-    mouse(1, 448 * 8 / 5, 44 * 8 / 5 - 32);     /* 32 Bildschirmpunkte = 20 Feldpunkte */
-    mouse(2, 448 * 8 / 5, 44 * 8 / 5 - 32);
-    CHECK(par[P_CUT] == 80, "gross: Regler %d", par[P_CUT]);
-    mouse(0, (KX + KW + 4) * 8 / 5, 340 * 8 / 5);
-    CHECK(sentGate && sentNote == 38, "gross: Taste D, %d", sentNote);
-    mouse(2, (KX + KW + 4) * 8 / 5, 340 * 8 / 5);
-    mouse(0, (KX + KW + 1) * 8 / 5, (KTOP + 20) * 8 / 5);
-    CHECK(sentNote == 37, "gross: schwarze Taste, %d", sentNote);
-    mouse(2, (KX + KW + 1) * 8 / 5, (KTOP + 20) * 8 / 5);
-    load(3);
-    snap("gross");
-    SSynthClass_MSG_SYN_SET_SIZE(SZ_NORMAL);
-    CHECK(!sBig, "wieder normal");
+    useRgbColors = 1;
 
     printf(fails ? "\n%d FEHLER\n" : "\nalles in Ordnung\n", fails);
     return fails != 0;

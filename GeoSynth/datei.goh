@@ -36,80 +36,80 @@ typedef struct {
     word size;                  /* so viele Bytes folgen */
 } DatHead;
 
-/* Datei oeffnen, write: zum Aendern, dann wird sie notfalls angelegt.
+/* Datei oeffnen, forWriting: zum Aendern, dann wird sie notfalls angelegt.
  * RUECKGABE: 0 = gibt es nicht oder geht nicht */
 static FileHandle
-DatOpen(Boolean write)
+DatOpen(Boolean forWriting)
 {
-    FileHandle fh = NullHandle;
+    FileHandle fileHandle = NullHandle;
     word       i;
 
     FilePushDir();
     FileSetStandardPath(SP_USER_DATA);
-    for (i = 0; !fh && i < DAT_TRIES; i++) {
-        if (write) {
-            fh = FileCreate(DAT_FILE, FILE_CREATE_NO_TRUNCATE | FCF_NATIVE |
+    for (i = 0; !fileHandle && i < DAT_TRIES; i++) {
+        if (forWriting) {
+            fileHandle = FileCreate(DAT_FILE, FILE_CREATE_NO_TRUNCATE | FCF_NATIVE |
                                       FILE_ACCESS_RW | FILE_DENY_RW, 0);
         } else {
-            fh = FileOpen(DAT_FILE, FILE_ACCESS_R | FILE_DENY_W);
+            fileHandle = FileOpen(DAT_FILE, FILE_ACCESS_R | FILE_DENY_W);
         }
         /* Der andere Thread des Programms ist gerade dran: kurz warten */
-        if (!fh) {
+        if (!fileHandle) {
             if (ThreadGetError() != ERROR_SHARING_VIOLATION &&
                 ThreadGetError() != ERROR_ACCESS_DENIED) break;
             TimerSleep(3);
         }
     }
     FilePopDir();
-    return fh;
+    return fileHandle;
 }
 
 /***********************************************************************
  *              DatLoad
  ***********************************************************************
  * ZWECK:       Die ganze Datei in den Speicher holen.
- * PARAMETER:   fh      offene Datei
- *              more    so viele Bytes Platz dahinter
- *              len     bekommt ihre Laenge, 0 = leer oder unbrauchbar
+ * PARAMETER:   fileHandle      offene Datei
+ *              extraBytes    so viele Bytes Platz dahinter
+ *              fileLength     bekommt ihre Laenge, 0 = leer oder unbrauchbar
  * RUECKGABE:   Speicherblock, 0 = kein Speicher
  ***********************************************************************/
 static MemHandle
-DatLoad(FileHandle fh, word more, word *len)
+DatLoad(FileHandle fileHandle, word extraBytes, word *fileLength)
 {
-    dword     size = FileSize(fh);
-    word      n = (size > DAT_MAX) ? 0 : (word) size;
-    MemHandle mem = MemAlloc(n + more + 1, HF_SWAPABLE, 0);
-    byte     *p;
+    dword     size = FileSize(fileHandle);
+    word      fileSizeBytes = (size > DAT_MAX) ? 0 : (word) size;
+    MemHandle memoryHandle = MemAlloc(fileSizeBytes + extraBytes + 1, HF_SWAPABLE, 0);
+    byte     *fileData;
 
-    *len = 0;
-    if (!mem) return NullHandle;
-    if (n >= 4) {
-        p = (byte *) MemLock(mem);
-        FilePos(fh, 0, FILE_POS_START);
-        if (FileRead(fh, p, n, FALSE) == n && !memcmp(p, DAT_MAGIC, 4)) *len = n;
-        MemUnlock(mem);
+    *fileLength = 0;
+    if (!memoryHandle) return NullHandle;
+    if (fileSizeBytes >= 4) {
+        fileData = (byte *) MemLock(memoryHandle);
+        FilePos(fileHandle, 0, FILE_POS_START);
+        if (FileRead(fileHandle, fileData, fileSizeBytes, FALSE) == fileSizeBytes && !memcmp(fileData, DAT_MAGIC, 4)) *fileLength = fileSizeBytes;
+        MemUnlock(memoryHandle);
     }
-    return mem;
+    return memoryHandle;
 }
 
 /* Block name in der geladenen Datei suchen. RUECKGABE: Lage seines Kopfes;
- * len = gibt es nicht. Was hinten nicht mehr passt, wird abgeschnitten. */
+ * fileLength = gibt es nicht. Was hinten nicht mehr passt, wird abgeschnitten. */
 static word
-DatFind(const byte *p, word *len, const char *name)
+DatFind(const byte *fileData, word *fileLength, const char *name)
 {
-    const DatHead *h;
-    word pos = 4;
+    const DatHead *blockHead;
+    word blockPosition = 4;
 
-    while (pos < *len) {
-        h = (const DatHead *) (p + pos);
-        if (*len - pos < sizeof(DatHead) || *len - pos - sizeof(DatHead) < h->size) {
-            *len = pos;                 /* beschaedigt */
+    while (blockPosition < *fileLength) {
+        blockHead = (const DatHead *) (fileData + blockPosition);
+        if (*fileLength - blockPosition < sizeof(DatHead) || *fileLength - blockPosition - sizeof(DatHead) < blockHead->size) {
+            *fileLength = blockPosition;                 /* beschaedigt */
             break;
         }
-        if (!strncmp(h->name, name, DAT_NAME)) return pos;
-        pos += sizeof(DatHead) + h->size;
+        if (!strncmp(blockHead->name, name, DAT_NAME)) return blockPosition;
+        blockPosition += sizeof(DatHead) + blockHead->size;
     }
-    return *len;
+    return *fileLength;
 }
 
 /***********************************************************************
@@ -122,66 +122,66 @@ DatFind(const byte *p, word *len, const char *name)
 static Boolean
 WriteBlock(const char *name, const void *data, word size)
 {
-    FileHandle fh = DatOpen(TRUE);
-    MemHandle  mem;
-    DatHead   *h;
-    byte      *p;
-    word       len, pos, old;
-    Boolean    ok = FALSE;
+    FileHandle fileHandle = DatOpen(TRUE);
+    MemHandle  memoryHandle;
+    DatHead   *blockHead;
+    byte      *fileData;
+    word       fileLength, blockPosition, oldBlockSize;
+    Boolean    success = FALSE;
 
-    if (!fh) return FALSE;
-    mem = DatLoad(fh, 4 + sizeof(DatHead) + size, &len);
-    if (mem) {
-        p = (byte *) MemLock(mem);
-        if (!len) {                     /* neue Datei */
-            memcpy(p, DAT_MAGIC, 4);
-            len = 4;
+    if (!fileHandle) return FALSE;
+    memoryHandle = DatLoad(fileHandle, 4 + sizeof(DatHead) + size, &fileLength);
+    if (memoryHandle) {
+        fileData = (byte *) MemLock(memoryHandle);
+        if (!fileLength) {                     /* neue Datei */
+            memcpy(fileData, DAT_MAGIC, 4);
+            fileLength = 4;
         }
-        pos = DatFind(p, &len, name);
-        if (pos < len) {                /* alten Block herausnehmen */
-            old = sizeof(DatHead) + ((DatHead *) (p + pos))->size;
-            memmove(p + pos, p + pos + old, len - pos - old);
-            len -= old;
+        blockPosition = DatFind(fileData, &fileLength, name);
+        if (blockPosition < fileLength) {                /* alten Block herausnehmen */
+            oldBlockSize = sizeof(DatHead) + ((DatHead *) (fileData + blockPosition))->size;
+            memmove(fileData + blockPosition, fileData + blockPosition + oldBlockSize, fileLength - blockPosition - oldBlockSize);
+            fileLength -= oldBlockSize;
         }
-        h = (DatHead *) (p + len);      /* neuen hinten anhaengen */
-        memset(h, 0, sizeof(DatHead));
-        strncpy(h->name, name, DAT_NAME - 1);
-        h->size = size;
-        memcpy(h + 1, data, size);
-        len += sizeof(DatHead) + size;
+        blockHead = (DatHead *) (fileData + fileLength);      /* neuen hinten anhaengen */
+        memset(blockHead, 0, sizeof(DatHead));
+        strncpy(blockHead->name, name, DAT_NAME - 1);
+        blockHead->size = size;
+        memcpy(blockHead + 1, data, size);
+        fileLength += sizeof(DatHead) + size;
 
-        FilePos(fh, 0, FILE_POS_START);
-        ok = (FileWrite(fh, p, len, FALSE) == len);
-        if (ok) FileTruncate(fh, len, FALSE);
-        MemFree(mem);
+        FilePos(fileHandle, 0, FILE_POS_START);
+        success = (FileWrite(fileHandle, fileData, fileLength, FALSE) == fileLength);
+        if (success) FileTruncate(fileHandle, fileLength, FALSE);
+        MemFree(memoryHandle);
     }
-    FileClose(fh, FALSE);
-    return ok;
+    FileClose(fileHandle, FALSE);
+    return success;
 }
 
 /* Datenblock aus der Datei lesen. RUECKGABE: TRUE = da und genau so gross */
 static Boolean
 DatRead(const char *name, void *data, word size)
 {
-    FileHandle fh = DatOpen(FALSE);
-    MemHandle  mem;
-    byte      *p;
-    word       len, pos;
-    Boolean    ok = FALSE;
+    FileHandle fileHandle = DatOpen(FALSE);
+    MemHandle  memoryHandle;
+    byte      *fileData;
+    word       fileLength, blockPosition;
+    Boolean    success = FALSE;
 
-    if (!fh) return FALSE;
-    mem = DatLoad(fh, 0, &len);
-    if (mem) {
-        p = (byte *) MemLock(mem);
-        pos = len ? DatFind(p, &len, name) : 0;
-        if (pos < len && ((DatHead *) (p + pos))->size == size) {
-            memcpy(data, p + pos + sizeof(DatHead), size);
-            ok = TRUE;
+    if (!fileHandle) return FALSE;
+    memoryHandle = DatLoad(fileHandle, 0, &fileLength);
+    if (memoryHandle) {
+        fileData = (byte *) MemLock(memoryHandle);
+        blockPosition = fileLength ? DatFind(fileData, &fileLength, name) : 0;
+        if (blockPosition < fileLength && ((DatHead *) (fileData + blockPosition))->size == size) {
+            memcpy(data, fileData + blockPosition + sizeof(DatHead), size);
+            success = TRUE;
         }
-        MemFree(mem);
+        MemFree(memoryHandle);
     }
-    FileClose(fh, FALSE);
-    return ok;
+    FileClose(fileHandle, FALSE);
+    return success;
 }
 
 #ifndef DAT_NO_INI
@@ -196,18 +196,18 @@ DatRead(const char *name, void *data, word size)
 static Boolean
 ReadBlock(const char *name, void *data, word size)
 {
-    word    got = 0;
-    Boolean ok;
+    word    bytesRead = 0;
+    Boolean success;
 
     if (DatRead(name, data, size)) return TRUE;
     /* InitFileReadDataBuffer gibt FALSE zurueck, wenn der Eintrag da ist */
-    if (InitFileReadDataBuffer(INI_CAT, name, data, size, &got)) return FALSE;
-    ok = (got == size);
-    if (!ok || WriteBlock(name, data, size)) {
+    if (InitFileReadDataBuffer(INI_CAT, name, data, size, &bytesRead)) return FALSE;
+    success = (bytesRead == size);
+    if (!success || WriteBlock(name, data, size)) {
         InitFileDeleteEntry(INI_CAT, name);
         InitFileCommit();
     }
-    return ok;
+    return success;
 }
 #endif
 

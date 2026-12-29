@@ -1,16 +1,16 @@
 /* Erzeugt von tools/gen_data.py - nicht von Hand aendern. */
 
-#define G_NOTE0 12
-#define G_N 401
-#define NPRESET 13
+#define FILTER_TABLE_FIRST_NOTE 12
+#define FILTER_TABLE_COUNT 401
+#define PRESET_COUNT 13
 
-static const dword incTab[12] = {
+static const dword phaseStepTable[12] = {
     1630727614UL, 1727695724UL, 1830429858UL, 1939272882UL,
     2054588048UL, 2176760211UL, 2306197109UL, 2443330725UL,
     2588618730UL, 2742546010UL, 2905626283UL, 3078403812UL,
 };
 
-static const word fineTab[64] = {
+static const word finePitchTable[64] = {
     32768, 32798, 32827, 32857, 32887, 32916, 32946, 32976, 33005, 33035, 33065, 33095,
     33125, 33155, 33185, 33215, 33245, 33275, 33305, 33335, 33365, 33395, 33425, 33455,
     33486, 33516, 33546, 33576, 33607, 33637, 33667, 33698, 33728, 33759, 33789, 33820,
@@ -19,7 +19,7 @@ static const word fineTab[64] = {
     34591, 34623, 34654, 34685,
 };
 
-static const word gTab[401] = {
+static const word filterCoefficientTable[401] = {
       304,   308,   313,   317,   322,   327,   331,   336,   341,   346,   351,   356,
       361,   366,   372,   377,   382,   388,   394,   399,   405,   411,   417,   423,
       429,   435,   441,   448,   454,   461,   468,   474,   481,   488,   495,   502,
@@ -56,7 +56,7 @@ static const word gTab[401] = {
     29500, 29500, 29500, 29500, 29500,
 };
 
-static const dword attTab[101] = {
+static const dword attackTable[101] = {
     2147418112UL, 2147418112UL, 2147418112UL, 2147418112UL, 2147418112UL, 2147418112UL,
     2147418112UL, 2147418112UL, 2147418112UL, 2147418112UL, 2147418112UL, 2147418112UL,
     2063896868UL, 1882296315UL, 1716674642UL, 1565625881UL, 1427867774UL, 1302230887UL,
@@ -76,7 +76,7 @@ static const dword attTab[101] = {
         900924UL,     821652UL,     749356UL,     683420UL,     623287UL,
 };
 
-static const word decTab[101] = {
+static const word decayTable[101] = {
     29052, 28299, 27476, 26590, 25651, 24667, 23647, 22602, 21541, 20473, 19407, 18350,
     17310, 16293, 15303, 14346, 13423, 12539, 11694, 10890, 10127,  9406,  8725,  8085,
      7485,  6923,  6397,  5907,  5450,  5025,  4630,  4264,  3925,  3611,  3321,  3053,
@@ -88,7 +88,7 @@ static const word decTab[101] = {
        14,    13,    12,    11,    10,
 };
 
-static const word glideTab[101] = {
+static const word glideTable[101] = {
     32767, 30581, 30143, 29656, 29121, 28540, 27914, 27247, 26543, 25806, 25040, 24250,
     23440, 22616, 21781, 20942, 20101, 19263, 18431, 17610, 16802, 16009, 15234, 14479,
     13746, 13036, 12350, 11689, 11052, 10442,  9857,  9298,  8764,  8255,  7771,  7311,
@@ -100,7 +100,7 @@ static const word glideTab[101] = {
       117,   109,   102,    95,    89,
 };
 
-static const word sinDeg[91] = {
+static const word sineDegreesTable[91] = {
         0,    18,    36,    54,    71,    89,   107,   125,   143,   160,   178,   195,
       213,   230,   248,   265,   282,   299,   316,   333,   350,   367,   384,   400,
       416,   433,   449,   465,   481,   496,   512,   527,   543,   558,   573,   587,
@@ -111,8 +111,8 @@ static const word sinDeg[91] = {
      1018,  1020,  1022,  1023,  1023,  1024,  1024,
 };
 
-/* Klaenge: tune vol glide modmix oscmod osc3kb r1 w1 r2 f2 w2 r3 f3 w3 v1 s1 v2 s2 v3 s3 noise sn pink cut emph amt fa fd fs la ld ls fmod kb1 kb2 glideon decayon modw */
-static const byte presetTab[NPRESET][NPAR] = {
+/* Klaenge: tuning volume glide_time mod_mix osc_modulation osc3_keyboard osc1_range osc1_waveform osc2_range osc2_detune osc2_waveform osc3_range osc3_detune osc3_waveform osc1_level osc1_on osc2_level osc2_on osc3_level osc3_on noise_level noise_on pink_noise filter_cutoff filter_resonance filter_contour filter_attack filter_decay filter_sustain volume_attack volume_decay volume_sustain filter_modulation keyboard_tracking_1 keyboard_tracking_2 glide_on decay_on mod_wheel */
+static const byte presetSounds[PRESET_COUNT][PARAM_COUNT] = {
     { 50, 70, 0, 0, 0, 1, 3, 2, 3, 70, 2, 3, 70, 2, 80, 1, 0, 0, 0, 0, 0, 0, 0, 60, 10, 40, 0, 40, 60, 0, 40, 80, 0, 0, 0, 0, 0, 0 },   /* Grundklang */
     { 50, 70, 0, 0, 0, 1, 2, 2, 2, 71, 2, 1, 70, 3, 90, 1, 80, 1, 60, 1, 0, 0, 0, 35, 30, 55, 0, 35, 20, 0, 50, 90, 0, 1, 0, 0, 0, 0 },   /* Fetter Bass */
     { 50, 70, 0, 0, 0, 1, 2, 3, 2, 70, 5, 3, 70, 2, 90, 1, 50, 1, 0, 0, 0, 0, 0, 25, 60, 70, 0, 28, 5, 0, 40, 70, 0, 1, 0, 0, 0, 0 },   /* Funk-Bass */

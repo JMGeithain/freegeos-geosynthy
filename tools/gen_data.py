@@ -1,93 +1,93 @@
 #!/usr/bin/env python3
 """Erzeugt GeoSynth/sdata.goh fuer GeoSynthy (FreeGEOS):
 
-  incTab     Phasenschritt (32 Bit) fuer die Noten 108..119 bei 11025 Hz
-  fineTab    2^(k/768) * 32768, k = 0..63 (1/64 Halbton)
-  gTab       Filterbeiwert je Viertel-Halbton ab Note 12 (Q15)
-  attTab     Anstieg je Block (Q16, 32 Abtastwerte je Block)
-  decTab     Beiwert fuer Abfall/Ausklang je Block (Q15)
-  glideTab   Beiwert fuer das Gleiten je Block (Q15)
-  sinDeg     sin(Grad) * 1024, 0..90
-  presetTab  Klaenge (Reihenfolge der Regler wie P_... in geosynth.goc)
+  phaseStepTable     Phasenschritt (32 Bit) fuer die Noten 108..119 bei 11025 Hz
+  finePitchTable    2^(k/768) * 32768, k = 0..63 (1/64 Halbton)
+  filterCoefficientTable       Filterbeiwert je Viertel-Halbton ab Note 12 (Q15)
+  attackTable     Anstieg je Block (Q16, 32 Abtastwerte je Block)
+  decayTable     Beiwert fuer Abfall/Ausklang je Block (Q15)
+  glideTable   Beiwert fuer das Gleiten je Block (Q15)
+  sineDegreesTable     sin(Grad) * 1024, 0..90
+  presetSounds  Klaenge (Reihenfolge der Regler wie PARAM_... in geosynth.goc)
 
 Aufruf:  python3 gen_data.py"""
 import math, os
 
 here = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(here, '..', 'GeoSynth', 'sdata.goh')
-RATE = 11025
-BLOCK = 32
-G_NOTE0 = 12          # erste Note der Filtertabelle
-G_N = (112 - G_NOTE0) * 4 + 1
+OUTPUT_PATH = os.path.join(here, '..', 'GeoSynth', 'sdata.goh')
+SAMPLE_RATE = 11025
+CONTROL_BLOCK = 32
+FILTER_TABLE_FIRST_NOTE = 12          # erste Note der Filtertabelle
+FILTER_TABLE_COUNT = (112 - FILTER_TABLE_FIRST_NOTE) * 4 + 1
 
-def freq(n):
+def note_frequency(n):
     return 440.0 * 2 ** ((n - 69) / 12)
 
-inc = [round(freq(108 + i) * 2 ** 32 / RATE) for i in range(12)]
-fine = [round(32768 * 2 ** (k / 768)) for k in range(64)]
+phase_steps = [round(note_frequency(108 + i) * 2 ** 32 / SAMPLE_RATE) for i in range(12)]
+fine_factors = [round(32768 * 2 ** (k / 768)) for k in range(64)]
 
-g = []
-for q in range(G_N):
-    f = freq(G_NOTE0 + q / 4)
-    v = 1 - math.exp(-2 * math.pi * f / RATE)
-    g.append(min(round(v * 32768), 29500))
+filter_coefficients = []
+for q in range(FILTER_TABLE_COUNT):
+    f = note_frequency(FILTER_TABLE_FIRST_NOTE + q / 4)
+    v = 1 - math.exp(-2 * math.pi * f / SAMPLE_RATE)
+    filter_coefficients.append(min(round(v * 32768), 29500))
 
-def t_att(v):   # 1 ms .. 10 s
+def attack_time(v):   # 1 ms .. 10 s
     return 0.001 * 10 ** (v / 25)
 
-def t_dec(v):   # 4 ms .. 28 s
+def decay_time(v):   # 4 ms .. 28 s
     return 0.004 * 10 ** (v * 0.0385)
 
-def coef(t):
-    return max(1, min(32767, round(32768 * (1 - math.exp(-BLOCK * 3 / (t * RATE))))))
+def decay_coefficient(t):
+    return max(1, min(32767, round(32768 * (1 - math.exp(-CONTROL_BLOCK * 3 / (t * SAMPLE_RATE))))))
 
-att = [min(round(32767 * 65536 * BLOCK / (t_att(v) * RATE)), 32767 * 65536) for v in range(101)]
-dec = [coef(t_dec(v)) for v in range(101)]
-glide = [32767] + [coef(0.003 * 10 ** (v / 33)) for v in range(1, 101)]
-sin_deg = [round(1024 * math.sin(math.radians(d))) for d in range(91)]
+attack_values = [min(round(32767 * 65536 * CONTROL_BLOCK / (attack_time(v) * SAMPLE_RATE)), 32767 * 65536) for v in range(101)]
+decay_values = [decay_coefficient(decay_time(v)) for v in range(101)]
+glide_values = [32767] + [decay_coefficient(0.003 * 10 ** (v / 33)) for v in range(1, 101)]
+sine_values = [round(1024 * math.sin(math.radians(d))) for d in range(91)]
 
 # ---------------------------------------------------------------- Klaenge
-NAMES = ['tune', 'vol', 'glide', 'modmix', 'oscmod', 'osc3kb',
-         'r1', 'w1', 'r2', 'f2', 'w2', 'r3', 'f3', 'w3',
-         'v1', 's1', 'v2', 's2', 'v3', 's3', 'noise', 'sn', 'pink',
-         'cut', 'emph', 'amt', 'fa', 'fd', 'fs', 'la', 'ld', 'ls',
-         'fmod', 'kb1', 'kb2', 'glideon', 'decayon', 'modw']
-BASE = dict(tune=50, vol=70, glide=0, modmix=0, oscmod=0, osc3kb=1,
-            r1=3, w1=2, r2=3, f2=70, w2=2, r3=3, f3=70, w3=2,
-            v1=80, s1=1, v2=0, s2=0, v3=0, s3=0, noise=0, sn=0, pink=0,
-            cut=60, emph=10, amt=40, fa=0, fd=40, fs=60, la=0, ld=40, ls=80,
-            fmod=0, kb1=0, kb2=0, glideon=0, decayon=0, modw=0)
+NAMES = ['tuning', 'volume', 'glide_time', 'mod_mix', 'osc_modulation', 'osc3_keyboard',
+         'osc1_range', 'osc1_waveform', 'osc2_range', 'osc2_detune', 'osc2_waveform', 'osc3_range', 'osc3_detune', 'osc3_waveform',
+         'osc1_level', 'osc1_on', 'osc2_level', 'osc2_on', 'osc3_level', 'osc3_on', 'noise_level', 'noise_on', 'pink_noise',
+         'filter_cutoff', 'filter_resonance', 'filter_contour', 'filter_attack', 'filter_decay', 'filter_sustain', 'volume_attack', 'volume_decay', 'volume_sustain',
+         'filter_modulation', 'keyboard_tracking_1', 'keyboard_tracking_2', 'glide_on', 'decay_on', 'mod_wheel']
+BASE = dict(tuning=50, volume=70, glide_time=0, mod_mix=0, osc_modulation=0, osc3_keyboard=1,
+            osc1_range=3, osc1_waveform=2, osc2_range=3, osc2_detune=70, osc2_waveform=2, osc3_range=3, osc3_detune=70, osc3_waveform=2,
+            osc1_level=80, osc1_on=1, osc2_level=0, osc2_on=0, osc3_level=0, osc3_on=0, noise_level=0, noise_on=0, pink_noise=0,
+            filter_cutoff=60, filter_resonance=10, filter_contour=40, filter_attack=0, filter_decay=40, filter_sustain=60, volume_attack=0, volume_decay=40, volume_sustain=80,
+            filter_modulation=0, keyboard_tracking_1=0, keyboard_tracking_2=0, glide_on=0, decay_on=0, mod_wheel=0)
 # Wellenform Osz. 1/2: 0 Dreieck, 1 Haifisch, 2 Saege, 3 Rechteck, 4 breit, 5 schmal
 # Wellenform Osz. 3:   0 Dreieck, 1 Saege fallend, 2 Saege, 3 Rechteck, 4 breit, 5 schmal
 # Lage: 0 LO, 1 32', 2 16', 3 8', 4 4', 5 2'     Frequenz: 70 = 0, 1 = 1/10 Halbton
 PRESETS = [
     ('Grundklang', {}),
-    ('Fetter Bass', dict(r1=2, r2=2, f2=71, r3=1, w3=3, v1=90, v2=80, s2=1, v3=60, s3=1,
-                         cut=35, emph=30, amt=55, fd=35, fs=20, ld=50, ls=90, kb1=1)),
-    ('Funk-Bass', dict(r1=2, w1=3, v1=90, r2=2, w2=5, v2=50, s2=1, cut=25, emph=60, amt=70,
-                       fd=28, fs=5, ld=40, ls=70, kb1=1)),
-    ('Solo', dict(f2=73, r3=2, w3=3, v1=80, v2=80, s2=1, v3=50, s3=1, cut=50, emph=40, amt=45,
-                  fa=5, fd=45, fs=50, la=3, ld=50, ls=90, glide=30, glideon=1, kb1=1, kb2=1)),
-    ('Vibrato-Solo', dict(w1=1, f2=72, w2=1, v2=70, s2=1, r3=0, f3=85, w3=0, osc3kb=0, oscmod=1,
-                          cut=55, emph=25, amt=35, fa=3, fd=50, fs=60, la=5, ld=50, ls=90,
-                          kb1=1, modw=22)),
-    ('Bl\\x8aser', dict(f2=71, r3=2, f3=70, v1=85, v2=80, s2=1, v3=40, s3=1, cut=30, emph=15,
-                       amt=60, fa=30, fd=50, fs=55, la=25, ld=50, ls=85, kb1=1)),
-    ('Fl\\x9ate', dict(w1=0, v1=90, noise=15, sn=1, cut=55, emph=5, amt=20, fa=30, fd=40, fs=80,
-                      la=35, ld=40, ls=90, decayon=1, r3=0, f3=88, w3=0, osc3kb=0,
-                      oscmod=1, modw=8)),
-    ('Glocke', dict(w1=0, r2=5, f2=100, w2=0, v2=60, s2=1, r3=4, f3=77, w3=0, v3=40, s3=1,
-                    cut=70, emph=20, amt=20, fd=70, fs=0, ld=75, ls=0, decayon=1, kb1=1, kb2=1)),
-    ('Wind', dict(s1=0, noise=90, sn=1, pink=1, cut=40, emph=80, amt=30, fa=70, fd=80, fs=60,
-                  la=70, ld=80, ls=90, decayon=1, fmod=1, r3=0, f3=40, w3=0, osc3kb=0, modw=60)),
-    ('Sirene', dict(w1=3, r3=0, f3=50, w3=0, osc3kb=0, oscmod=1, modw=100, cut=70, emph=10,
-                    amt=0, ls=90)),
-    ('Raumschiff', dict(r1=2, r3=0, f3=60, w3=3, osc3kb=0, oscmod=1, fmod=1, modw=40,
-                        emph=70, cut=45, amt=20, la=30, ld=70, ls=90, decayon=1)),
-    ('Fl\\x8ache', dict(f2=72, r3=4, f3=69, v2=80, s2=1, v3=50, s3=1, cut=45, emph=10, amt=30,
-                       fa=55, fd=60, fs=70, la=50, ld=60, ls=90, decayon=1)),
-    ('Zwitscher-Bass', dict(r1=2, w1=3, emph=85, cut=20, amt=75, fd=25, fs=0, ld=30, ls=80,
-                            glide=15, glideon=1, kb1=1)),
+    ('Fetter Bass', dict(osc1_range=2, osc2_range=2, osc2_detune=71, osc3_range=1, osc3_waveform=3, osc1_level=90, osc2_level=80, osc2_on=1, osc3_level=60, osc3_on=1,
+                         filter_cutoff=35, filter_resonance=30, filter_contour=55, filter_decay=35, filter_sustain=20, volume_decay=50, volume_sustain=90, keyboard_tracking_1=1)),
+    ('Funk-Bass', dict(osc1_range=2, osc1_waveform=3, osc1_level=90, osc2_range=2, osc2_waveform=5, osc2_level=50, osc2_on=1, filter_cutoff=25, filter_resonance=60, filter_contour=70,
+                       filter_decay=28, filter_sustain=5, volume_decay=40, volume_sustain=70, keyboard_tracking_1=1)),
+    ('Solo', dict(osc2_detune=73, osc3_range=2, osc3_waveform=3, osc1_level=80, osc2_level=80, osc2_on=1, osc3_level=50, osc3_on=1, filter_cutoff=50, filter_resonance=40, filter_contour=45,
+                  filter_attack=5, filter_decay=45, filter_sustain=50, volume_attack=3, volume_decay=50, volume_sustain=90, glide_time=30, glide_on=1, keyboard_tracking_1=1, keyboard_tracking_2=1)),
+    ('Vibrato-Solo', dict(osc1_waveform=1, osc2_detune=72, osc2_waveform=1, osc2_level=70, osc2_on=1, osc3_range=0, osc3_detune=85, osc3_waveform=0, osc3_keyboard=0, osc_modulation=1,
+                          filter_cutoff=55, filter_resonance=25, filter_contour=35, filter_attack=3, filter_decay=50, filter_sustain=60, volume_attack=5, volume_decay=50, volume_sustain=90,
+                          keyboard_tracking_1=1, mod_wheel=22)),
+    ('Bl\\x8aser', dict(osc2_detune=71, osc3_range=2, osc3_detune=70, osc1_level=85, osc2_level=80, osc2_on=1, osc3_level=40, osc3_on=1, filter_cutoff=30, filter_resonance=15,
+                       filter_contour=60, filter_attack=30, filter_decay=50, filter_sustain=55, volume_attack=25, volume_decay=50, volume_sustain=85, keyboard_tracking_1=1)),
+    ('Fl\\x9ate', dict(osc1_waveform=0, osc1_level=90, noise_level=15, noise_on=1, filter_cutoff=55, filter_resonance=5, filter_contour=20, filter_attack=30, filter_decay=40, filter_sustain=80,
+                      volume_attack=35, volume_decay=40, volume_sustain=90, decay_on=1, osc3_range=0, osc3_detune=88, osc3_waveform=0, osc3_keyboard=0,
+                      osc_modulation=1, mod_wheel=8)),
+    ('Glocke', dict(osc1_waveform=0, osc2_range=5, osc2_detune=100, osc2_waveform=0, osc2_level=60, osc2_on=1, osc3_range=4, osc3_detune=77, osc3_waveform=0, osc3_level=40, osc3_on=1,
+                    filter_cutoff=70, filter_resonance=20, filter_contour=20, filter_decay=70, filter_sustain=0, volume_decay=75, volume_sustain=0, decay_on=1, keyboard_tracking_1=1, keyboard_tracking_2=1)),
+    ('Wind', dict(osc1_on=0, noise_level=90, noise_on=1, pink_noise=1, filter_cutoff=40, filter_resonance=80, filter_contour=30, filter_attack=70, filter_decay=80, filter_sustain=60,
+                  volume_attack=70, volume_decay=80, volume_sustain=90, decay_on=1, filter_modulation=1, osc3_range=0, osc3_detune=40, osc3_waveform=0, osc3_keyboard=0, mod_wheel=60)),
+    ('Sirene', dict(osc1_waveform=3, osc3_range=0, osc3_detune=50, osc3_waveform=0, osc3_keyboard=0, osc_modulation=1, mod_wheel=100, filter_cutoff=70, filter_resonance=10,
+                    filter_contour=0, volume_sustain=90)),
+    ('Raumschiff', dict(osc1_range=2, osc3_range=0, osc3_detune=60, osc3_waveform=3, osc3_keyboard=0, osc_modulation=1, filter_modulation=1, mod_wheel=40,
+                        filter_resonance=70, filter_cutoff=45, filter_contour=20, volume_attack=30, volume_decay=70, volume_sustain=90, decay_on=1)),
+    ('Fl\\x8ache', dict(osc2_detune=72, osc3_range=4, osc3_detune=69, osc2_level=80, osc2_on=1, osc3_level=50, osc3_on=1, filter_cutoff=45, filter_resonance=10, filter_contour=30,
+                       filter_attack=55, filter_decay=60, filter_sustain=70, volume_attack=50, volume_decay=60, volume_sustain=90, decay_on=1)),
+    ('Zwitscher-Bass', dict(osc1_range=2, osc1_waveform=3, filter_resonance=85, filter_cutoff=20, filter_contour=75, filter_decay=25, filter_sustain=0, volume_decay=30, volume_sustain=80,
+                            glide_time=15, glide_on=1, keyboard_tracking_1=1)),
 ]
 for name, d in PRESETS:
     for k in d:
@@ -101,18 +101,18 @@ def table(f, ctype, name, vals, per=12, w=6):
     f.write('};\n\n')
 
 
-with open(OUT, 'w') as f:
+with open(OUTPUT_PATH, 'w') as f:
     f.write('/* Erzeugt von tools/gen_data.py - nicht von Hand aendern. */\n\n')
-    f.write('#define G_NOTE0 %d\n#define G_N %d\n#define NPRESET %d\n\n' % (G_NOTE0, G_N, len(PRESETS)))
-    table(f, 'dword', 'incTab', ['%dUL' % v for v in inc], 4, 12)
-    table(f, 'word', 'fineTab', fine, 12, 5)
-    table(f, 'word', 'gTab', g, 12, 5)
-    table(f, 'dword', 'attTab', ['%dUL' % v for v in att], 6, 12)
-    table(f, 'word', 'decTab', dec, 12, 5)
-    table(f, 'word', 'glideTab', glide, 12, 5)
-    table(f, 'word', 'sinDeg', sin_deg, 12, 5)
+    f.write('#define FILTER_TABLE_FIRST_NOTE %d\n#define FILTER_TABLE_COUNT %d\n#define PRESET_COUNT %d\n\n' % (FILTER_TABLE_FIRST_NOTE, FILTER_TABLE_COUNT, len(PRESETS)))
+    table(f, 'dword', 'phaseStepTable', ['%dUL' % v for v in phase_steps], 4, 12)
+    table(f, 'word', 'finePitchTable', fine_factors, 12, 5)
+    table(f, 'word', 'filterCoefficientTable', filter_coefficients, 12, 5)
+    table(f, 'dword', 'attackTable', ['%dUL' % v for v in attack_values], 6, 12)
+    table(f, 'word', 'decayTable', decay_values, 12, 5)
+    table(f, 'word', 'glideTable', glide_values, 12, 5)
+    table(f, 'word', 'sineDegreesTable', sine_values, 12, 5)
     f.write('/* Klaenge: %s */\n' % ' '.join(NAMES))
-    f.write('static const byte presetTab[NPRESET][NPAR] = {\n')
+    f.write('static const byte presetSounds[PRESET_COUNT][PARAM_COUNT] = {\n')
     for name, d in PRESETS:
         v = dict(BASE, **d)
         f.write('    { %s },   /* %s */\n' % (', '.join(str(v[n]) for n in NAMES), name.replace('\\x8a', 'ae').replace('\\x9a', 'oe')))

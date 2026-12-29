@@ -1,5 +1,11 @@
 # GeoSynthy für FreeGEOS
 
+**Version 1.1.4 (29. Dezember 2026):** Aus dem Ansicht-Menü sind „Fenster normal“ und „Fenster groß“ entfernt; die Fenstergröße stellt man nur noch frei am Fenster ein (ziehen oder maximieren/bildschirmfüllend, Bedienfeld wächst mit). Ansicht enthält nur noch 16 Farben / Echtfarben. Sonst wie 1.1.3.
+
+**Version 1.1.3 (29. Dezember 2026):** Info-Logo mit `GSEndString()` beendet (keine Schraffur/Diagonale mehr beim erneuten Info-Öffnen). Fenster frei skalierbar und maximierbar/bildschirmfüllend: Regler, Tasten und Beschriftungen wachsen gemeinsam mit, Seitenverhältnis bleibt (schwarze Ränder statt Verzerrung), Mausbedienung in jeder Größe. Klang unverändert.
+
+**Version 1.1.2 (28. Dezember 2026):** Im Info-Fenster steht jetzt zusätzlich „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“. Sonst unverändert gegenüber 1.1.1.
+
 Analoger Synthesizer für FreeGEOS (PC/GEOS 2.x und neuer) nach dem Vorbild
 der klassischen Kompakt-Synthesizer der Siebziger – schwarze Frontplatte mit
 Holzwangen, silberne Drehregler, orange und blaue Wippschalter, darunter
@@ -9,10 +15,7 @@ eine Tastatur mit drei Oktaven, Tonhöhen- und Modulationsrad.
 
 *(Bild aus dem Prüfstand; in FreeGEOS mit der URW-Sans-Schrift)*
 
-**Zwei Größen** (Menü *Ansicht*): *Normale Größe* (616 × 352, passt in
-640 × 480) und *Groß* (986 × 564, für 1024 × 768) – dort wird das ganze
-Bedienfeld 1,6-fach gezeichnet, die Schrift als echte größere URW Sans.
-Die Wahl bleibt gespeichert. [Bild der großen Ansicht](bilder/bedienfeld-gross.png)
+**Fenstergröße:** frei ziehen oder maximieren (bildschirmfüllend) – Regler, Tasten und Beschriftungen wachsen gemeinsam mit, das Seitenverhältnis bleibt. [Bild der großen Ansicht](bilder/bedienfeld-gross.png)
 
 ## Installation
 
@@ -48,8 +51,7 @@ Pfeil links/rechts = Oktave, Esc = alle Töne aus, F1 = Hilfe.
 
 **Menü Klang:** *Klang speichern* in Speicher 1–4; Ausgabe über die
 *Soundkarte* oder – ohne Soundkarte – *FM-Synthesizer / PC-Lautsprecher*
-(dann nur ein einfacher Ton ohne Filter). **Ansicht:** Normale Größe
-oder Groß, 16 Farben oder Echtfarben.
+(dann nur ein einfacher Ton ohne Filter). **Ansicht:** 16 Farben oder Echtfarben.
 
 Alle Reglerstellungen, die Speicher, Oktave und Echo stehen beim nächsten
 Start wieder da (Klänge in `USERDATA\GEOSYNTH.DAT`, alles andere in `GEOS.INI` unter `[GeoSynthy]`).
@@ -116,6 +118,8 @@ python3 mkharness.py && gcc -o harness main.c -lm && mkdir -p out && ./harness &
 
 ## Änderungen
 
+- 1.1.1: Variablennamen-Runde: sprechende Namen im eigenen Code (Schwerpunkt
+  `RenderChunk`), Verhalten und Klang unverändert (Prüfstand-WAVs bytegleich).
 - 1.1: Der letzte Klang und die vier Klangspeicher stehen nicht mehr in der `GEOS.INI`, sondern in `USERDATA\GEOSYNTH.DAT`. Die
   `GEOS.INI` darf höchstens 25 000 Bytes groß werden, sonst startet FreeGEOS nicht.
   Alte Einträge ziehen beim ersten Start von selbst um.

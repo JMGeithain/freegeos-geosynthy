@@ -1,4 +1,7 @@
-/* Moellerjaner-Logo fuer das Info-Fenster.
+/* GSEndString() am Ende der Logo-GString (29. Dezember 2026):
+ * Ohne diese Endemarke zeigte das Info-Fenster unter ISUI
+ * 1280x1024 ab dem zweiten Oeffnen Schraffur/Diagonale.
+ * Moellerjaner-Logo fuer das Info-Fenster.
  * Transparenz wie im FreeGEOS-Rechner: pro Bildzeile zuerst 9 Byte Maske,
  * danach 36 Byte der unveraenderten 4-Bit-Bilddaten.
  * Farbindex 7 (grauer Hintergrund) ist transparent.
@@ -282,5 +285,7 @@
     0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77,
     0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77,
     0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77
+    ,
+        GSEndString()
     }
 }
