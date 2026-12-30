@@ -5,6 +5,9 @@ here = os.path.dirname(os.path.abspath(__file__))
 s = open(os.path.join(here, '..', 'GeoSynth', 'geosynth.goc'), encoding='latin-1').read()
 
 chunks = re.findall(r'@chunk char (\w+)\[\]\s*=\s*((?:"[^"]*"\s*)+);', s)
+# Kommentare vor der GEOS-Umwandlung entfernen: spaetere Regex-Ersetzungen
+# koennen Kommentargrenzen beseitigen und Kommentartext als Code stehen lassen.
+s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
 s = re.sub(r'^@include <[^>]*>\n', '', s, flags=re.M)
 s = re.sub(r'^@include "datei.goh".*\n', '', s, flags=re.M)     # Attrappe in mock.h
 s = re.sub(r'^#include <[^>]*>\n', '', s, flags=re.M)
