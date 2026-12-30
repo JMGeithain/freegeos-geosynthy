@@ -87,6 +87,7 @@ static inline void GrSaveState(GStateHandle g) {}
 static inline void GrApplyScale(GStateHandle g, WWFixedAsDWord x, WWFixedAsDWord y) { fprintf(LOG, "SCALE %ld\n", (long) x); }
 static inline void GrRestoreState(GStateHandle g) {}
 static inline void GrDestroyState(GStateHandle g) {}
+static inline void GrInvalRect(GStateHandle g, sword l, sword t, sword r, sword b) {}
 static inline void GrApplyTranslation(GStateHandle g, WWFixedAsDWord x, WWFixedAsDWord y) {}
 static inline GStateHandle mock_create_gstate(void) { return 1; }
 static inline void mock_noop(void) {}
