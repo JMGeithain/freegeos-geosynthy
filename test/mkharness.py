@@ -38,6 +38,7 @@ def meth(m):
     return 'void %s(void)' % name
 s = re.sub(r'^@method (\w+), (\w+)', meth, s, flags=re.M)
 s = s.replace('@call SSynth::MSG_VIS_VUP_CREATE_GSTATE()', 'mock_create_gstate()')
+s = s.replace('@call self::MSG_VIS_VUP_CREATE_GSTATE()', 'mock_create_gstate()')
 s = s.replace('@send process::MSG_SP_NOTE(', 'SProcessClass_MSG_SP_NOTE(')
 s = re.sub(r'@(?:call|send)(?:,\s*\w+)?\s+\w+::MSG_\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)', 'mock_noop()', s)
 s = s.replace('return @callsuper();', 'return 0;').replace('@callsuper();', '')
