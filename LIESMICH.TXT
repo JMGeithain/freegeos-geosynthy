@@ -46,7 +46,7 @@ MENšS
 HILFE
   Die Hilfedatei GSYNTH.000 ("GeoSynthy Hilfe") geh”rt nach
   USERDATA\HELP, Kontext TOC.
-  Vorschlag: HILFE\HILFE-VORSCHLAG.TXT
+  Quelle: HILFE\GEOSYNTHY.TXT
 
 KENNUNG
   Token SYNT, Hersteller-ID 16506

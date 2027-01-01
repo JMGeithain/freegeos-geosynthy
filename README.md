@@ -83,7 +83,7 @@ WAV in `tools/klaenge` (vom Prüfstand gerechnet, genau wie in FreeGEOS).
 - Das Bedienfeld (UI-Thread) zeichnet mit GEOS-Funktionen; beim Drehen wird
   nur der Regler neu gezeichnet.
 - „Info über GeoSynthy“ im Menü Datei mit Möllerjaner-Logo. Hilfe als eigene
-  FreeGEOS-Hilfe „GeoSynthy Hilfe“, Vorschlag in `hilfe/HILFE-VORSCHLAG.TXT`.
+  FreeGEOS-Hilfe „GeoSynthy Hilfe“, Quelle in `hilfe/geosynthy.txt`.
 - Quelltext im GEOS-Zeichensatz in ASCII-Schreibweise; alle Texte des
   Bedienfelds liegen in `StringsUI` (ResEdit).
 - Programmsymbol von `tools/make_icon.py`; das große Symbol liegt als
