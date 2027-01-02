@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   GeoSynthy 1.1.4 fuer FreeGEOS
+ *  PROJEKT:   GeoSynthy 1.1.5 fuer FreeGEOS
  *  DATEI:     geosynth.goc
  *
  *  Analoger Synthesizer im Stil der klassischen Kompakt-Synthesizer
@@ -373,9 +373,9 @@
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenGlyphClass SAboutLine1 = { GI_visMoniker = "GeoSynthy"; }
-@object GenGlyphClass SAboutLine2 = { GI_visMoniker = "Version 1.1.4"; }
+@object GenGlyphClass SAboutLine2 = { GI_visMoniker = "Version 1.1.5"; }
 @object GenGlyphClass SAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
-@object GenGlyphClass SAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
+@object GenGlyphClass SAboutLine4 = { GI_visMoniker = "2026-27 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass SAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
     /* KI-Zeile (Version 1.1.2, 28. Dezember 2026): Johannes will in
        jedem Info-Fenster stehen haben, dass das Programm mit
@@ -1497,6 +1497,17 @@ WriteSettings(void)
     @callsuper();
 }
 
+/* Hilfe: Die Oberflaeche faengt F1 meist selbst ab und schickt dann diese
+ * Nachricht an den Inhalt der Ansicht. Weiter ans Hauptfenster; dort findet
+ * sie ueber ATTR_GEN_HELP_CONTEXT und ATTR_GEN_HELP_FILE die Seite, genau
+ * wie beim Fragezeichen-Knopf. HelpSendHelpNotification() benutzen wir
+ * absichtlich nicht: Von hier aus gerufen, bleibt das Hilfefenster
+ * manchmal einfach zu. */
+@method SContentClass, MSG_META_BRING_UP_HELP
+{
+    @send SPrimary::MSG_META_BRING_UP_HELP();
+}
+
 /* Fenster verliert den Fokus: alle Toene aus */
 /* Fokusverlust: Oberklasse zuerst, dann PANIC ans Bedienfeld
  * schicken, damit kein Ton haengen bleibt, wenn das Fenster den
@@ -2552,7 +2563,7 @@ SaveSlot(word slotIndex)
                 AllNotesOff();
                 return;
             case VC_F1:
-                HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+                @send SPrimary::MSG_META_BRING_UP_HELP();   /* wie das "?" */
                 return;
             }
         }

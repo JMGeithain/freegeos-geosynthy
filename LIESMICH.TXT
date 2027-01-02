@@ -1,5 +1,6 @@
-GEOSYNTHY 1.1.4 FšR FREEGEOS
-==========================
+GEOSYNTHY 1.1.5 FšR FREEGEOS
+============================
+Neu in 1.1.5: F1 ”ffnet wieder die Hilfe (vorher passierte nichts).
 Neu in 1.1.4: Ansicht-Menue ohne "Fenster normal/gross";
 Fenstergroesse frei ziehen oder maximieren (wie 1.1.3).
 
@@ -53,4 +54,4 @@ KENNUNG
   Kl„nge in USERDATA\GEOSYNTH.DAT, sonst GEOS.INI, Abschnitt [GeoSynthy]
 
 Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
-2026 (c) Johannes M”ller, Syhra - Apache-Lizenz 2.0
+2026-27 (c) Johannes M”ller, Syhra - Apache-Lizenz 2.0

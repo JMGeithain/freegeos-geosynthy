@@ -1,5 +1,7 @@
 # GeoSynthy für FreeGEOS
 
+**Version 1.1.5 (2. Januar 2027):** F1 öffnet wieder die Hilfe (vorher passierte nichts). Die Taste geht jetzt über denselben Weg wie das Fragezeichen in der Titelleiste (`MSG_META_BRING_UP_HELP`) statt über `HelpSendHelpNotification()`.
+
 **Version 1.1.4 (29. Dezember 2026):** Aus dem Ansicht-Menü sind „Fenster normal“ und „Fenster groß“ entfernt; die Fenstergröße stellt man nur noch frei am Fenster ein (ziehen oder maximieren/bildschirmfüllend, Bedienfeld wächst mit). Ansicht enthält nur noch 16 Farben / Echtfarben. Sonst wie 1.1.3.
 
 **Version 1.1.3 (29. Dezember 2026):** Info-Logo mit `GSEndString()` beendet (keine Schraffur/Diagonale mehr beim erneuten Info-Öffnen). Fenster frei skalierbar und maximierbar/bildschirmfüllend: Regler, Tasten und Beschriftungen wachsen gemeinsam mit, Seitenverhältnis bleibt (schwarze Ränder statt Verzerrung), Mausbedienung in jeder Größe. Klang unverändert.

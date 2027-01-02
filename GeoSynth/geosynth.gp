@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   GeoSynthy 1.1.4 fuer FreeGEOS
+#  PROJEKT:   GeoSynthy 1.1.5 fuer FreeGEOS
 #  DATEI:     geosynth.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################
